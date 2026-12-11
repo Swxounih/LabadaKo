@@ -44,6 +44,8 @@ Note the frontend calls `useAuth()` independently in several components (no shar
 | Logout | Server-side session destruction | IMPLEMENTED (cookie-name bug, §7.1.4) |
 | Deactivated users | Login, `/me`, and `requireAuth` all reject inactive users and destroy the session | IMPLEMENTED |
 | Audit | `last_login_at` recorded; failed attempts **not** recorded | PARTIALLY IMPLEMENTED |
+| Self-service profile | Any signed-in user can edit own given/middle/surname (`PATCH /api/auth/me`, name fields whitelisted — role/active/username in body ignored) and change own password with current-password verification (`POST /api/auth/change-password`, min 8 chars, session regenerated) | IMPLEMENTED (both roles) |
+| Password recovery | **No self-service recovery.** Staff who forgot their password must be reset by the OWNER via `PATCH /api/employees/:id/password` (OWNER-only, min 8); the Employees page has a Reset password drawer for this. Owner resets do not invalidate the employee's other existing sessions (in-memory store limitation) | IMPLEMENTED (owner-assisted only, by design) |
 
 ## 7.4 Password security
 
@@ -101,6 +103,7 @@ See [05-database-design.md](05-database-design.md) §5.3 for the full v2 auth ta
 | `/dashboard` | OWNER, EMPLOYEE | `RequireAuth` guard → redirect `/login` |
 | `/orders` | OWNER, EMPLOYEE | `RequireAuth` guard |
 | `/reports` | OWNER, EMPLOYEE (intended OWNER) | `RequireAuth` guard only — no role check |
+| `/profile` | OWNER, EMPLOYEE | Self-service name + password change (topbar user menu → Profile) |
 
 There is still no `403` screen; `RequireOwner` redirects non-owners to `/dashboard` instead (API returns `403` if called directly).
 
@@ -110,6 +113,7 @@ There is still no `403` screen; `RequireOwner` redirects non-owners to `/dashboa
 |---|---|
 | `GET /health`, `GET /api/services`, `POST /api/quote`, `POST /api/change`, `GET /api/track/:claimNo` | Public |
 | `POST /api/auth/login`, `POST /api/auth/logout`, `GET /api/auth/me` | Public (`/me` self-invalidates with 401 when unauthenticated/inactive) |
+| `PATCH /api/auth/me`, `POST /api/auth/change-password` | Authenticated (self; identity from session, current password required for the latter) |
 | `GET/POST /api/orders`, `GET /api/orders/:id`, `GET /api/orders/stats`, `PATCH …/status`, `POST/GET …/payments`, `PATCH …/pay` | Authenticated staff (`requireAuth` → 401) |
 | `GET /api/reports/*` | Authenticated staff — intended OWNER-only, currently unenforced (decision pending) |
 | `/api/employees/*`, `/api/settings` | **OWNER only** (`requireRole` → 403 for EMPLOYEE; live-verified) |

@@ -78,7 +78,7 @@
 
 - [X] Create an employee account (Owner/Admin) — endpoint + page; backend now OWNER-enforced
 - [X] List and search employee accounts
-- [ ] Edit an employee’s name, contact details, and role — **PARTIAL (FR-012):** name/role/active editable (incl. password-change endpoint); users have no email/phone contact fields to edit, and there is no change-password UI
+- [ ] Edit an employee’s name, contact details, and role — **PARTIAL (FR-012):** name/role/active editable by owner, and every user can now edit their own name + change their own password from Profile (current password required); staff password *recovery* is owner-reset only (Employees → Reset password). Still missing: email/phone contact fields on `users`
 - [X] Deactivate and reactivate an account — `active` toggle in the employee edit form
 - [X] Block deactivated employees from logging in
 - [X] Keep historical orders attributed to deactivated employees

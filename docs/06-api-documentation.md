@@ -38,6 +38,8 @@ Validation failures are produced by `backend/src/middleware/validate.js`. Unexpe
 | POST | `/api/auth/login` | Log in, start session | Public |
 | POST | `/api/auth/logout` | Destroy session | Public |
 | GET | `/api/auth/me` | Current user + permissions | Session (401 if none/inactive) |
+| PATCH | `/api/auth/me` | Update own given/middle/surname (role/active/username in body ignored) | Authenticated |
+| POST | `/api/auth/change-password` | Change own password (current password required, min 8) | Authenticated |
 | GET | `/api/services` | Service catalog, add-ons, pricing rules, statuses | Public |
 | POST | `/api/quote` | Price quote | Public |
 | POST | `/api/change` | Cash change calculation | Public |
@@ -80,6 +82,14 @@ Destroys the server-side session and returns `{ "success": true }`. (Known minor
 ### `GET /api/auth/me`
 
 Returns `{ user, permissions }` for the session user; `401` when unauthenticated or the account was deactivated (session destroyed in that case).
+
+### `PATCH /api/auth/me`
+
+Self-service name update for **any** signed-in role. Body may contain `givenName`, `middleName`, `surname` only — given/surname must be non-empty when present, middle name may be blank/`null`. Any `roleId`/`active`/`username`/`id` keys are ignored (identity comes from the session; no self-promotion). Returns `{ user, permissions }`.
+
+### `POST /api/auth/change-password`
+
+Self-service password change. Body `{ currentPassword, newPassword }`: current password is verified (`400` if wrong), new password must be ≥ 8 characters and different from the current one. On success the hash is replaced and the session ID is regenerated (user stays signed in). There is **no self-service recovery**: staff who forgot their password are reset by the OWNER via `PATCH /api/employees/:id/password`.
 
 ## 6.5 Catalog and pricing
 

@@ -102,6 +102,7 @@ Authentication now exists, and Playwright's `auth-flow.spec.js` covers: login pa
 - Frontend redirects to `/login` **and returns to the intended page** after login (partially covered; returning-destination untested).
 - Role-based UI hides actions the API would reject (no permission-gated UI yet).
 - Login rate-limiting rejects brute-force attempts (feature missing).
+- Self-service profile: rename persists with role-escalation fields ignored, wrong current password rejected, self password change rotates credentials, staff `403` on the owner reset endpoint, owner reset restores staff login — **live-verified manually 2026-12-11; not yet codified in Playwright**.
 
 ## 10.7 Functional test scenarios
 

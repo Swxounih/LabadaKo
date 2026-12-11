@@ -23,7 +23,7 @@ Requirements use stable identifiers so code, tests, and the checklist can refere
 |---|---|---|
 | FR-010 | The Owner/Admin shall be able to create an employee account. | IMPLEMENTED (endpoint + page; backend OWNER-enforced) |
 | FR-011 | The Owner/Admin shall be able to view and search employee accounts. | IMPLEMENTED |
-| FR-012 | The Owner/Admin shall be able to edit an employee’s name, contact details, and role. | PARTIALLY IMPLEMENTED (name/role/active editable, password-change endpoint exists; users have no contact-detail fields and no change-password UI) |
+| FR-012 | The Owner/Admin shall be able to edit an employee’s name, contact details, and role. | PARTIALLY IMPLEMENTED (name/role/active editable; every user can also self-edit name and change own password from Profile, and owners can reset staff passwords — but users have no email/phone contact-detail fields) |
 | FR-013 | The Owner/Admin shall be able to deactivate or reactivate an employee account. | IMPLEMENTED (`active` toggle in edit form) |
 | FR-014 | The system shall prevent deactivated employees from logging in. | IMPLEMENTED (login, `/auth/me`, and `requireAuth` reject inactive users) |
 | FR-015 | The system shall record which user created or changed an order once authentication exists. | IMPLEMENTED (`orders.user_id`, `order_status_history.changed_by` from the signed-in user; hardcoded fallback removed) |
