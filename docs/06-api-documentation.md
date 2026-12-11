@@ -179,7 +179,7 @@ Query parameters:
 | `customerId` / `userId` | positive integer | all | v2 filters, unvalidated |
 | `paid` | `paid`, `unpaid` | all | Matches the retained boolean flag |
 | `rush` | `1`, `0`, `true`, `false` | all | |
-| `sort` | `newest`, `oldest`, `total`, `waiting` | `newest` | `waiting` orders by `COALESCE(ready_at, created_at)` ascending |
+| `sort` | `newest`, `oldest`, `total`, `waiting` | `newest` | In the All view (no `status`) with `newest`, **open rush orders sort first** (`(rush=1 AND status<>'claimed') DESC, id DESC`); claimed rush orders keep chronological position. Other sorts and status-filtered views keep pure ordering. `waiting` orders by `COALESCE(ready_at, created_at)` ascending |
 | `page` | positive integer | `1` | |
 | `limit` | 1–100 | `50` | Orders page requests 24 |
 

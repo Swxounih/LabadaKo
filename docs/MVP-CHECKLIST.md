@@ -35,7 +35,7 @@
 - [X] Render a printable claim stub — `ClaimStub.jsx` (browser print only; print QA still v1-era)
 - [X] List orders with pagination — `GET /api/orders`
 - [X] Search by claim number, customer name, phone, or middle name — plus QR scan from the claim stub (Orders page Scan button → opens the order directly; stub QR encodes the tracking URL)
-- [X] Filter by status, service, payment, and rush; sort by newest, oldest, total, or waiting — service filter fixed end-to-end via `serviceId` (live-verified)
+- [X] Filter by status, service, payment, and rush; sort by newest, oldest, total, or waiting — open rush orders prioritized first in All + Newest (claimed rush returns to chronological) — service filter fixed end-to-end via `serviceId` (live-verified)
 - [X] Show order detail with price breakdown and status history — `GET /api/orders/:id` (now also returns `payments` + `paidAmount`)
 - [ ] Edit permitted order fields after creation — **PLANNED (FR-048)**
 - [ ] Cancel an order with a reason — **PLANNED, awaiting lifecycle decision (FR-049)**
