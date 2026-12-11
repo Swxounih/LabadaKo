@@ -1,7 +1,7 @@
 import { BrowserRouter, Navigate, Outlet, Route, Routes } from 'react-router-dom';
 import { useAuth } from './hooks/useAuth';
 import { AppShell } from './components/layout';
-import { Dashboard, Landing, Login, Orders, Reports, Tracking, Customers, Employees, Services, Settings, Profile } from './pages';
+import { Dashboard, Landing, Login, Orders, Reports, Tracking, Customers, Employees, Services, Settings, Profile, PaymentResult } from './pages';
 import './index.css';
 
 /**
@@ -79,6 +79,7 @@ function App() {
           <Route path="/" element={<Landing />} />
           <Route path="/track" element={<Tracking />} />
           <Route path="/login" element={<Login />} />
+          <Route path="/payment-result" element={<PaymentResult />} />
         </Route>
 
         {/* Protected staff routes */}

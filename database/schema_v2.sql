@@ -194,7 +194,7 @@ CREATE TABLE IF NOT EXISTS `order_status_history` (
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
 
 -- ============================================
--- E. PAYMENT MANAGEMENT (1 table)
+-- E. PAYMENT MANAGEMENT (2 tables)
 -- ============================================
 
 -- 11. payments — payment transactions with method, ref, partial support
@@ -205,6 +205,7 @@ CREATE TABLE IF NOT EXISTS `payments` (
   `tendered_amount` DECIMAL(10,2) DEFAULT NULL,    -- cash handed over by the customer
   `change_due` DECIMAL(10,2) DEFAULT NULL,         -- tendered_amount - amount (server-computed)
   `method` ENUM('cash','ewallet','bank_transfer','card','other') NOT NULL,
+  `channel` VARCHAR(20) DEFAULT NULL,              -- ewallet brand/provider channel (e.g. GCASH, PAYMAYA, QRPH)
   `reference` VARCHAR(100) DEFAULT NULL,        -- transaction ID, auth code, etc.
   `received_by` INT UNSIGNED NOT NULL,          -- user who received payment
   `notes` TEXT DEFAULT NULL,
@@ -216,6 +217,40 @@ CREATE TABLE IF NOT EXISTS `payments` (
   KEY `idx_method` (`method`),
   CONSTRAINT `fk_payment_order` FOREIGN KEY (`order_id`) REFERENCES `orders` (`id`) ON DELETE RESTRICT,
   CONSTRAINT `fk_payment_user` FOREIGN KEY (`received_by`) REFERENCES `users` (`id`) ON DELETE RESTRICT
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
+-- 11b. payment_attempts — Xendit payment requests (staff-shown QR).
+-- A pending attempt is NOT a payment: `payments` is written only when the
+-- webhook/reconciliation settles the attempt. Existing DBs: run
+-- `node backend/scripts/migrate-xendit-payments.js`.
+CREATE TABLE IF NOT EXISTS `payment_attempts` (
+  `id` INT UNSIGNED NOT NULL AUTO_INCREMENT,
+  `order_id` INT UNSIGNED NOT NULL,
+  `channel_code` VARCHAR(20) NOT NULL,             -- 'GCASH' | 'PAYMAYA' | 'QRPH'
+  `reference_id` VARCHAR(255) NOT NULL,            -- our unique idempotency key sent to Xendit
+  `provider_payment_request_id` VARCHAR(100) DEFAULT NULL,  -- Xendit pr-... id
+  `provider_payment_id` VARCHAR(100) DEFAULT NULL,          -- Xendit py-... id (set on settle)
+  `amount` DECIMAL(10,2) NOT NULL,                 -- remaining balance at creation (server-derived)
+  `currency` CHAR(3) NOT NULL DEFAULT 'PHP',
+  `status` ENUM('pending','succeeded','failed','expired','cancelled') NOT NULL DEFAULT 'pending',
+  `qr_payload` TEXT DEFAULT NULL,                  -- redirect URL (GCASH/PAYMAYA) or QRPh string (QRPH)
+  `qr_action_type` VARCHAR(40) DEFAULT NULL,       -- REDIRECT_CUSTOMER | PRESENT_TO_CUSTOMER
+  `failure_code` VARCHAR(100) DEFAULT NULL,
+  `initiated_by` INT UNSIGNED NOT NULL,            -- staff user who showed the QR (becomes payments.received_by)
+  `payment_id` INT UNSIGNED DEFAULT NULL,          -- payments.id once settled
+  `expires_at` DATETIME DEFAULT NULL,
+  `settled_at` DATETIME DEFAULT NULL,
+  `created_at` DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+  `updated_at` DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
+  PRIMARY KEY (`id`),
+  UNIQUE KEY `uk_pa_reference_id` (`reference_id`),
+  UNIQUE KEY `uk_pa_provider_request_id` (`provider_payment_request_id`),
+  KEY `idx_pa_order_id` (`order_id`),
+  KEY `idx_pa_status` (`status`),
+  KEY `idx_pa_created_at` (`created_at`),
+  CONSTRAINT `fk_pa_order` FOREIGN KEY (`order_id`) REFERENCES `orders` (`id`) ON DELETE CASCADE,
+  CONSTRAINT `fk_pa_user` FOREIGN KEY (`initiated_by`) REFERENCES `users` (`id`) ON DELETE RESTRICT,
+  CONSTRAINT `fk_pa_payment` FOREIGN KEY (`payment_id`) REFERENCES `payments` (`id`) ON DELETE SET NULL
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
 
 -- ============================================

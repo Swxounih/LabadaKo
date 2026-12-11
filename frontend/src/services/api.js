@@ -135,6 +135,25 @@ export const ordersApi = {
   // GET /api/orders/:id/payments
   getPayments: (id) => api.get(`/orders/${id}/payments`),
 
+  // Xendit QR payments (staff-shown QR: QRPh / GCash / Maya)
+  // POST /api/orders/:id/payment-requests { channel, replacePending }
+  createXenditPayment: (id, data) => api.post(`/orders/${id}/payment-requests`, data),
+
+  // GET /api/orders/:id/payment-requests/latest
+  getLatestXenditPayment: (id) => api.get(`/orders/${id}/payment-requests/latest`),
+
+  // GET /api/orders/:id/payment-requests/:attemptId (reconciles against Xendit)
+  getXenditPayment: (id, attemptId) => api.get(`/orders/${id}/payment-requests/${attemptId}`),
+
+  // POST /api/orders/:id/payment-requests/:attemptId/refresh
+  refreshXenditPayment: (id, attemptId) => api.post(`/orders/${id}/payment-requests/${attemptId}/refresh`),
+
+  // POST /api/orders/:id/payment-requests/:attemptId/cancel
+  cancelXenditPayment: (id, attemptId) => api.post(`/orders/${id}/payment-requests/${attemptId}/cancel`),
+
+  // POST /api/orders/:id/payment-requests/:attemptId/simulate (test keys only)
+  simulateXenditPayment: (id, attemptId) => api.post(`/orders/${id}/payment-requests/${attemptId}/simulate`),
+
   // PATCH /api/orders/:id/pay (legacy)
   markPaid: (id) => api.patch(`/orders/${id}/pay`),
 
