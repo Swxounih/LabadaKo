@@ -84,24 +84,23 @@ The date is generated from the server clock; the sequence is the count of existi
 
 ## 8.4 Payments
 
-Payment is represented by a boolean `paid` flag.
+Payment is recorded as `payments` rows (amount applied, tendered cash, change due, method, reference, receiving user); the order's `paid` flag is derived from them. **Partial payments are not accepted** (business decision, 2026-12-11): every recording must settle the remaining balance in full.
 
 ```mermaid
 flowchart TD
   A[Order created] --> B{Paid upfront?}
-  B -->|Yes| C[paid = 1]
-  B -->|No| D[paid = 0]
-  D --> E{Customer pays at pickup?}
-  E -->|Yes| F[Mark paid action]
-  F --> C
+  B -->|Yes, tendered covers total| C[Payment row + change stored, paid = 1]
+  B -->|No| D[paid = 0, no payment row]
+  D --> E[At pickup: record full remaining payment<br/>tendered/change/method/reference]
+  E --> C
   C --> G{Order claimed?}
-  G -->|Yes| H[Status update sets paid = 1]
-  G -->|No| I[Remains paid]
+  G -->|Yes, fully paid| H[Claimed: claimed_at + history]
+  G -->|Unpaid| I[Claim blocked 400 — record payment first]
 ```
 
-**Implemented:** full payment at intake or later, automatic paid on claim, collected/receivable totals derived from the flag.
-**Not implemented:** amount paid, payment method, partial payment, change calculation in the UI (the API has `/api/change`), payment history, receipts, refunds.
-**Risk:** marking “paid” has no record of who collected the money or how. This must be addressed before production use.
+**Implemented:** upfront payment recorded atomically with order creation (tendered ≥ total, excess = change); drawer payment recording with tendered/change, method whitelist, non-cash reference requirement, session-attributed receiver, and overpay/lesser-amount rejection with rollback; payment history in the drawer; pay-before-release claim gate (legacy `paid` flags grandfathered). Collected/receivable report totals are still derived from the flag by order date.
+**Not implemented:** payment receipts, refunds/voids (a mis-recorded payment has no correction path yet), reports attributed by payment date.
+**Legacy paths still present in code:** `PATCH /orders/:id/pay` (flag-only) and the create-time `paid` flag remain API-compatible but the UI no longer uses them — staff pay via the drawer/intake so every payment has a row.
 
 ## 8.5 Laundry processing and status updates
 
@@ -112,7 +111,7 @@ stateDiagram-v2
   [*] --> received: Order created
   received --> washing: Start washing
   washing --> ready: Mark ready (sets ready_at)
-  ready --> claimed: Hand over (sets claimed_at, paid = 1)
+  ready --> claimed: Hand over (requires full payment; sets claimed_at)
   claimed --> [*]
 ```
 
@@ -121,7 +120,7 @@ Rules enforced by the service layer:
 - Only the next status in the sequence is accepted.
 - Invalid status names return `400`.
 - Every transition appends a row to `order_status_history` (v2 name; includes the acting user as `changed_by`).
-- `ready` sets `ready_at`; `claimed` sets `claimed_at` and `paid`.
+- `ready` sets `ready_at`; `claimed` sets `claimed_at` and is blocked (`400`) until recorded payments cover the total (legacy `paid` flags grandfathered).
 - There is no backward transition and no cancellation.
 
 **Not implemented:** separate drying/folding steps, cancellation, and reopening a claimed order. (Employee attribution per change *is* recorded via `changed_by` since v2, using the signed-in user.)
@@ -136,14 +135,12 @@ Rules enforced by the service layer:
 
 “Claims” means the customer has picked up the laundry. Marking an order claimed:
 
-1. Sets `status = 'claimed'`.
-2. Sets `claimed_at` to the current time.
-3. Sets `paid = 1`.
+1. Requires full payment first: recorded payments must cover the order total (legacy `paid` flags from before payment recording are grandfathered). Unpaid claims are rejected with `400` — staff record the payment in the drawer, then claim.
+2. Sets `status = 'claimed'`.
+3. Sets `claimed_at` to the current time.
 4. Appends a `claimed` history entry.
 
-The order remains searchable and appears in reports. The customer tracking page shows the final “picked up” message.
-
-**Gap:** if an order was unpaid and the customer pays later, there is no way to record the amount tendered, method, or change. The current behavior assumes the full total was collected.
+The order remains searchable and appears in reports. The customer tracking page shows the final “picked up” message. Payment is a full remaining-balance settlement only — tendered cash and change are recorded on the payment row at collection time (intake upfront or drawer), never fabricated at claim time.
 
 ## 8.7 Customer notification
 

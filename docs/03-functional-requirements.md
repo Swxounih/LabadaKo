@@ -77,7 +77,7 @@ Requirements use stable identifiers so code, tests, and the checklist can refere
 | FR-062 | The system shall record a status-history entry for every change. | IMPLEMENTED (`order_status_history`, incl. `changed_by`) |
 | FR-063 | The system shall set `ready_at` when an order becomes ready. | IMPLEMENTED |
 | FR-064 | The system shall set `claimed_at` when an order is claimed. | IMPLEMENTED |
-| FR-065 | The system shall mark an order paid when it is claimed. | IMPLEMENTED |
+| FR-065 | The system shall mark an order paid when it is claimed. | IMPLEMENTED (superseded by pay-before-release: claiming is blocked until the order is fully paid via recorded payments; claiming itself no longer sets the flag) |
 | FR-066 | The system shall display the current status and the timestamp of each completed step. | IMPLEMENTED |
 | FR-067 | The system shall reject invalid status values with a `400` response. | IMPLEMENTED |
 | FR-068 | The system shall support drying, folding, and cancellation statuses if the business approves them. | PLANNED |
@@ -89,7 +89,7 @@ Requirements use stable identifiers so code, tests, and the checklist can refere
 | FR-070 | Staff shall be able to mark an order as fully paid at intake or later. | IMPLEMENTED (flag at intake; full remaining-balance payment later via drawer) |
 | FR-071 | The system shall calculate the amount due from the order total. | IMPLEMENTED (drawer defaults to remaining balance) |
 | FR-072 | The system shall record the amount actually paid. | IMPLEMENTED (registered endpoint + drawer form; live-verified) |
-| FR-073 | The system shall support partial payments and show the remaining balance. | IMPLEMENTED (partial entry, Paid amount/Balance in drawer, live-verified) |
+| FR-073 | The system shall support partial payments and show the remaining balance. | PLANNED (removed by business decision 2026-12-11: no partial payments — every recording must settle the remaining balance in full; remaining balance is still displayed, and historical partial rows remain readable) |
 | FR-074 | The system shall record a payment method (cash, e-wallet, bank transfer, card). | IMPLEMENTED (method enum + UI select) |
 | FR-075 | The system shall generate a payment reference and maintain payment history. | PARTIALLY IMPLEMENTED (history maintained and rendered; reference is staff-entered, not system-generated) |
 | FR-076 | The system shall produce a transaction receipt for a payment. | PLANNED (claim stub is not a receipt) |

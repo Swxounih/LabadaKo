@@ -9,7 +9,7 @@
 | Phase                               | Done         | Total         | Status                               |
 | ----------------------------------- | ------------ | ------------- | ------------------------------------ |
 | 1. Core order management            | 10           | 12            | Intake/pricing/filter fixed and live-verified |
-| 2. Status workflow and payments     | 12           | 13            | Payments recorded end-to-end (receipts/refunds remain) |
+| 2. Status workflow and payments     | 10           | 13            | Pay-before-release gate; full-settlement payments only (receipts/refunds remain) |
 | 3. Authentication and authorization | 9            | 11            | Owner routes enforced; idle expiry & rate-limiting missing |
 | 4. Employee management              | 5            | 6             | CRUD + deactivation work; contact fields don't exist |
 | 5. Customer management              | 6            | 6             | Registry CRUD + intake linking + phone duplicate warning |
@@ -19,7 +19,7 @@
 | 9. Testing and quality              | 3            | 12            | Lint + build + pricing unit tests; QA/CI/UAT pending |
 | 10. Deployment and operations       | 4            | 10            | Local only |
 | 11. Documentation                   | 7            | 7             | Updated for management modules + fix waves |
-| **Total**                           | **77**       | **102**       | **75% of the full MVP target**       |
+| **Total**                           | **75**       | **102**       | **74% of the full MVP target**       |
 
 **Reading this correctly:** the v2 regressions found in the morning audit (add-on pricing `400`s, blank `/track`, broken service filter, unreachable payments) are fixed and were verified live the same day, including DB-driven pricing, owner-route `403`s, and partial→full payment recording with overpay rejection. What remains is concentrated in hardening (session expiry, rate limits, reports-by-payment-date), receipts/refunds, public-site shop info, automated test breadth/CI, and production operations.
 
@@ -34,7 +34,7 @@
 - [X] Generate a unique claim number in `LS-YYYYMMDD-NNNN` format — `Order.js`
 - [X] Render a printable claim stub — `ClaimStub.jsx` (browser print only; print QA still v1-era)
 - [X] List orders with pagination — `GET /api/orders`
-- [X] Search by claim number, customer name, or phone
+- [X] Search by claim number, customer name, phone, or middle name — plus QR scan from the claim stub (Orders page Scan button → opens the order directly; stub QR encodes the tracking URL)
 - [X] Filter by status, service, payment, and rush; sort by newest, oldest, total, or waiting — service filter fixed end-to-end via `serviceId` (live-verified)
 - [X] Show order detail with price breakdown and status history — `GET /api/orders/:id` (now also returns `payments` + `paidAmount`)
 - [ ] Edit permitted order fields after creation — **PLANNED (FR-048)**
@@ -47,12 +47,12 @@
 - [X] Append an `order_status_history` row for every transition (with `changed_by`)
 - [X] Set `ready_at` when an order becomes ready
 - [X] Set `claimed_at` when an order is claimed
-- [X] Set `paid = 1` automatically when claimed
+- [ ] Set `paid = 1` automatically when claimed — **REPLACED by pay-before-release gate (2026-12-11):** claiming is blocked (`400`) until recorded payments cover the total; legacy flagged orders grandfathered (live-verified)
 - [X] Mark an order fully paid at intake (upfront tendered amount recorded atomically as a payment row on create, with change computed server-side)
 - [X] Mark an order fully paid later — now via `POST /api/orders/:id/payments` (drawer defaults to remaining balance); legacy `PATCH /:id/pay` retained
 - [X] Show a four-step progress timeline with timestamps in the detail drawer
 - [X] Record the amount actually paid — `payments` rows via the registered payments endpoint, incl. tendered amount + server-computed change (live-verified partial + full)
-- [X] Support partial payments and show a remaining balance — drawer shows Paid amount/Balance and accepts entered amounts; server rejects overpayment (`400`, transaction rollback verified live)
+- [ ] Support partial payments and show a remaining balance — **REMOVED by policy (2026-12-11):** every recording must settle the remaining balance in full (drawer amount is read-only remaining; server rejects lesser/over amounts). Remaining balance is still displayed (Paid amount/Balance); historical partial rows remain readable and completable with a final full-remaining payment
 - [X] Record a payment method and reference, with payment history — method select (cash/ewallet/bank_transfer/card/other), optional reference, history rendered in the drawer (note: reference is staff-entered, not system-generated)
 - [ ] Produce a payment receipt and support refunds — **PLANNED (FR-076)**
 

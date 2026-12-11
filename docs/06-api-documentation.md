@@ -242,7 +242,7 @@ Known validation behavior:
 - Unknown/inactive service or add-on id → `400` (`badRequest` from the model layer; id-count mismatch is rejected).
 - Nonexistent FK ids (customer/service/user) → `400` via the FK error mapping; duplicate generated claim number → `409`.
 - Pricing uses current DB catalog rows (rate, per-service `min_kg`, add-on price/type) snapshotted onto the order (live-verified create with add-ons → `201`).
-- Optional `initialPayment: { tenderedAmount, method, reference }` records an upfront payment **atomically in the same transaction** as the order: applied amount is `min(tendered, total)`, excess tendered is stored as `change_due`, and `paid` flips only when fully covered (partial upfront tendering is allowed and leaves a balance). Invalid method, non-positive tendered, or missing non-cash reference → `400` before anything is created. The legacy `paid: true` flag (no payment row) remains accepted for API compatibility but the UI no longer sends it.
+- Optional `initialPayment: { tenderedAmount, method, reference }` records an upfront payment **atomically in the same transaction** as the order: tendered must cover the total (short tendering → `400`, nothing created; no partial upfront payments), applied amount equals the total, and excess tendered is stored as `change_due` with `paid` set. Invalid method, non-positive tendered, or missing non-cash reference → `400` before anything is created. The legacy `paid: true` flag (no payment row) remains accepted for API compatibility but the UI no longer sends it.
 
 ### `GET /api/orders/stats`
 
@@ -316,19 +316,19 @@ Request:
 { "error": "Cannot change status from received to ready" }
 ```
 
-Response: updated order with history. Making an order `claimed` also sets `paid = 1` and `claimed_at`.
+Response: updated order with history. Claiming is **pay-before-release**: transitioning to `claimed` requires recorded payments covering the total (or a legacy `paid` flag from before payment recording) — otherwise `400 "Record the full payment before claiming this order"`. A successful claim sets `claimed_at` only; `paid` derives from payments.
 
 ### `PATCH /api/orders/:id/pay`
 
 No request body required.
 
-Response: updated order with `"paid": true`. Legacy behavior: sets the boolean flag only — **writes no `payments` row**, so payment-date reporting cannot use it. There is no partial-payment representation on this endpoint.
+Response: updated order with `"paid": true`. Legacy behavior: sets the boolean flag only — **writes no `payments` row**, so payment-date reporting cannot use it. The UI no longer calls this endpoint (order tiles open the drawer to record a proper payment instead); it remains for API compatibility. There is no partial-payment representation on this endpoint.
 
 ### `POST /api/orders/:id/payments` and `GET /api/orders/:id/payments`
 
-Registered and live-verified (partial → overpay-reject → full flow):
+Registered and live-verified (full-settlement flow; partial amounts rejected by policy):
 
-- `POST` body: `{ "amount": 100, "tenderedAmount": 150, "method": "cash", "reference": null, "notes": null }` — `amount > 0` and a valid `method` (`cash|ewallet|bank_transfer|card|other`) are required; `reference` is required for non-cash methods. `receivedBy` is taken from the **session user** (body value ignored). For cash, `tenderedAmount` (cash handed over) must be ≥ `amount`; the server computes and stores `change_due = tendered − amount` (non-cash is exact: tendered = amount, change 0). Amounts are pre-checked against the remaining balance and the insert runs in a transaction that rolls back on overpayment (`400`). Flips `orders.paid = 1` when cumulative payments reach the total. Response `201`: `{ "order": <order with history/addons/payments/paidAmount>, "payment": <payment row incl. tenderedAmount/changeDue> }`.
+- `POST` body: `{ "amount": 100, "tenderedAmount": 150, "method": "cash", "reference": null, "notes": null }` — `amount > 0` and a valid `method` (`cash|ewallet|bank_transfer|card|other`) are required; `reference` is required for non-cash methods. `receivedBy` is taken from the **session user** (body value ignored). For cash, `tenderedAmount` (cash handed over) must be ≥ `amount`; the server computes and stores `change_due = tendered − amount` (non-cash is exact: tendered = amount, change 0). The amount must **equal the remaining balance exactly** — partial and overpayments are rejected `400` (the insert transaction also rolls back as a backstop). Flips `orders.paid = 1` when cumulative payments reach the total. Response `201`: `{ "order": <order with history/addons/payments/paidAmount>, "payment": <payment row incl. tenderedAmount/changeDue> }`.
 - `GET` response: payment rows for the order with `receivedBy` resolved to a user object. The order detail payload (`GET /api/orders/:id`) also embeds `payments` and the summed `paidAmount`, which the drawer uses for balance display.
 
 ## 6.7 Public tracking

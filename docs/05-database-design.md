@@ -146,7 +146,7 @@ Enforcement note: `requireRole('OWNER')` is applied to the employees and setting
 | `weight_kg` | `DECIMAL(6,2)` | NOT NULL | Actual weight (billing minimum applied in pricing, caveat above) |
 | `rush` | `TINYINT(1)` | NOT NULL, default 0 | |
 | `base_price`, `addon_total`, `rush_fee`, `total` | `DECIMAL(10,2)` | NOT NULL | **Price snapshots at order time** — later catalog edits do not rewrite history |
-| `paid` | `TINYINT(1)` | NOT NULL, default 0 | Retained v1 flag; claimed ⇒ paid; not yet derived from `payments` |
+| `paid` | `TINYINT(1)` | NOT NULL, default 0 | Derived from `payments` coverage (pay-before-release gate on claim); retained as the reporting flag |
 | `status` | `ENUM('received','washing','ready','claimed')` | NOT NULL, default `received` | |
 | `notes` | `TEXT` | NULL | |
 | `created_at` | `DATETIME` | NOT NULL, default CURRENT_TIMESTAMP | Set by app on insert |
@@ -164,7 +164,7 @@ Indexes: `uk_claim_no` (unique), `idx_customer_id`, `idx_service_id`, `idx_user_
 
 ## 5.9 `payments`
 
-`payments(id, order_id FK → orders ON DELETE RESTRICT, amount DECIMAL(10,2), tendered_amount DECIMAL(10,2) NULL, change_due DECIMAL(10,2) NULL, method ENUM('cash','ewallet','bank_transfer','card','other'), reference VARCHAR(100) NULL, received_by FK → users ON DELETE RESTRICT, notes, created_at)`. Semantics (wired and live-verified): one row per payment (partial payments allowed); `amount` is the applied amount, `tendered_amount` is what the customer handed over (defaults to `amount` for non-cash), and `change_due = tendered_amount − amount` is **server-computed** on insert. `orders.paid` flips to 1 when `SUM(amount) >= orders.total`; overpayment is rejected with `400` + transaction rollback (`Order.recordPayment`, plus a service-layer remaining-balance pre-check). Upfront intake payments use the same columns via `initialPayment` on order creation (applied = `min(tendered,total)`, inserted in the creation transaction; existing DBs gain the columns via `backend/scripts/migrate-payment-tendered.js`). The drawer records payments (amount/tendered/method/reference, `receivedBy` from session) and renders history with received/change. Residual: reference is staff-entered (not system-generated), no receipts/refunds yet, and reports still derive “collected” from the `paid` flag rather than payment timestamps.
+`payments(id, order_id FK → orders ON DELETE RESTRICT, amount DECIMAL(10,2), tendered_amount DECIMAL(10,2) NULL, change_due DECIMAL(10,2) NULL, method ENUM('cash','ewallet','bank_transfer','card','other'), reference VARCHAR(100) NULL, received_by FK → users ON DELETE RESTRICT, notes, created_at)`. Semantics (wired and live-verified): one row per payment; **partial payments are rejected by policy** — every recording must settle the remaining balance in full. `amount` is the applied amount (must equal remaining), `tendered_amount` is what the customer handed over (defaults to `amount` for non-cash), and `change_due = tendered_amount − amount` is **server-computed** on insert. `orders.paid` flips to 1 when `SUM(amount) >= orders.total`; under/overpayment is rejected with `400` + transaction rollback (`Order.recordPayment`, plus a service-layer pre-check), and claiming is gated on full coverage. Upfront intake payments use the same columns via `initialPayment` on order creation (tendered must cover the total, applied = total, inserted in the creation transaction; existing DBs gain the columns via `backend/scripts/migrate-payment-tendered.js`). The drawer records payments (amount/tendered/method/reference, `receivedBy` from session) and renders history with received/change. Residual: reference is staff-entered (not system-generated), no receipts/refunds yet, and reports still derive “collected” from the `paid` flag rather than payment timestamps.
 
 ## 5.10 `business_settings` and `audit_logs`
 
@@ -174,7 +174,7 @@ Indexes: `uk_claim_no` (unique), `idx_customer_id`, `idx_service_id`, `idx_user_
 ## 5.11 Data rules and known caveats
 
 - **Money** is `DECIMAL` everywhere; API returns numbers rounded to two decimals.
-- **Status** is linear: `received → washing → ready → claimed`; DB enum mirrors the app constant. Claimed ⇒ `paid = 1` and `claimed_at` set.
+- **Status** is linear: `received → washing → ready → claimed`; DB enum mirrors the app constant. Claiming requires full payment coverage (pay-before-release) and sets `claimed_at`; it no longer fabricates `paid = 1`.
 - **Price snapshots:** `orders.base_price/addon_total/rush_fee/total` and `order_addons.price_at_time` freeze amounts at order time. Catalog edits must never recompute old orders.
 - **Claim-number generation** uses `COUNT(*)` of today’s prefix + 1 — concurrent inserts can collide; the unique index rejects with `409`. No retry/sequence yet (FR-115).
 - **Claim prefix date** uses server UTC (`toISOString()`) while reports use Asia/Manila — known midnight-boundary caveat.
