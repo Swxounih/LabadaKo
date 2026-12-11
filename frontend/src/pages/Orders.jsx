@@ -9,11 +9,11 @@ import { OrderDetailDrawer, OrderFilters, OrderIntakeDrawer, OrderTile } from '.
 import { cn, getNextStatus } from '../utils';
 
 const FALLBACK_SERVICES = [
-  { value: 'wash_only', label: 'Wash Only' },
-  { value: 'wash_dry', label: 'Wash & Dry' },
-  { value: 'wash_dry_fold', label: 'Wash, Dry & Fold' },
-  { value: 'dry_clean', label: 'Dry Clean' },
-  { value: 'ironing', label: 'Ironing Only' },
+  { value: '1', label: 'Wash Only' },
+  { value: '2', label: 'Wash & Dry' },
+  { value: '3', label: 'Wash, Dry & Fold' },
+  { value: '4', label: 'Dry Clean' },
+  { value: '5', label: 'Ironing Only' },
 ];
 
 /**
@@ -86,9 +86,9 @@ export function Orders() {
       .getServices()
       .then((data) => {
         if (!active) return;
-        const list = Object.entries(data.services || {}).map(([value, item]) => ({
-          value,
-          label: item.label,
+        const list = (data.services || []).map((s) => ({
+          value: String(s.id),
+          label: s.name,
         }));
         if (list.length) setServices(list);
       })
@@ -103,7 +103,7 @@ export function Orders() {
       ordersApi.list({
         q,
         status,
-        service,
+        serviceId: service || undefined,
         paid,
         rush,
         sort,

@@ -33,7 +33,11 @@ module.exports = {
         createdAt: order.createdAt,
         readyAt: order.readyAt,
         claimedAt: order.claimedAt,
-        history: order.history,
+        // Public history: status + timestamp only (no staff changedBy leak)
+        history: (order.history || []).map((entry) => ({
+          status: entry.status,
+          changedAt: entry.changedAt,
+        })),
       });
     } catch (err) {
       next(err);

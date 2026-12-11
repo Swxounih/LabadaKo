@@ -345,9 +345,11 @@ export function Dashboard() {
                     className="flex items-center justify-between gap-3 py-2.5"
                   >
                     <span className="min-w-0">
-                      <span className="block truncate text-[13px] font-medium text-ink">{order.customerName}</span>
+                      <span className="block truncate text-[13px] font-medium text-ink">
+                        {order.customer?.fullName || order.customerName || 'Unknown Customer'}
+                      </span>
                       <span className="block truncate text-[11.5px] text-muted">
-                        {getServiceLabel(order.serviceType)} · {formatRelativeTime(order.createdAt)}
+                        {order.service?.name || getServiceLabel(order.service?.code || order.serviceType)} · {formatRelativeTime(order.createdAt)}
                       </span>
                     </span>
                     <span className="tnum shrink-0 text-[12.5px] text-ink">{formatPeso(order.total)}</span>

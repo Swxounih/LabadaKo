@@ -93,7 +93,7 @@ function validateClaimNo(paramName = 'claimNo') {
  * Middleware: Validate query parameters for order listing
  */
 function validateOrderFilters(req, res, next) {
-  const { status, service, paid, rush, sort, page, limit } = req.query;
+  const { status, service, serviceId, paid, rush, sort, page, limit } = req.query;
 
   // Validate status if provided
   if (status) {
@@ -108,6 +108,10 @@ function validateOrderFilters(req, res, next) {
     if (!validServices.includes(service)) {
       return next(badRequest(`Invalid service. Must be one of: ${validServices.join(', ')}`));
     }
+  }
+
+  if (serviceId !== undefined && (!/^\d+$/.test(serviceId) || parseInt(serviceId, 10) < 1)) {
+    return next(badRequest('serviceId must be a positive integer'));
   }
 
   if (paid !== undefined && !['paid', 'unpaid'].includes(paid)) {

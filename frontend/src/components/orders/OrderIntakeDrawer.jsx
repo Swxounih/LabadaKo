@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useState } from 'react';
 import { Check, CircleAlert, Plus } from 'lucide-react';
-import { catalogApi, ordersApi } from '../../services/api';
+import { catalogApi, customersApi, ordersApi } from '../../services/api';
 import { useMutation } from '../../hooks';
 import { useAuth } from '../../hooks/useAuth';
 import { Button, Drawer, Input, Select, Switch } from '../ui';
@@ -29,12 +29,18 @@ export function OrderIntakeDrawer({ open, onClose, onCreated }) {
   const [catalog, setCatalog] = useState(null);
   const [quote, setQuote] = useState(null);
   const [quoteError, setQuoteError] = useState(null);
+  const [customerSearch, setCustomerSearch] = useState('');
+  const [customerResults, setCustomerResults] = useState([]);
+  const [duplicateCustomer, setDuplicateCustomer] = useState(null);
 
   const { mutate: createOrder, loading: creating, error: createError } = useMutation(ordersApi.create, {
     onSuccess: (order) => {
       setForm(EMPTY_FORM);
       setErrors({});
       setQuote(null);
+      setCustomerSearch('');
+      setCustomerResults([]);
+      setDuplicateCustomer(null);
       onCreated?.(order);
       onClose?.();
     },
@@ -132,6 +138,52 @@ export function OrderIntakeDrawer({ open, onClose, onCreated }) {
         ? prev.addonIds.filter((id) => id !== addonId)
         : [...prev.addonIds, addonId],
     }));
+  };
+
+  const applyCustomer = (customer) => {
+    setForm((prev) => ({
+      ...prev,
+      customerId: customer.id,
+      walkinGivenName: customer.givenName || '',
+      walkinMiddleName: customer.middleName || '',
+      walkinSurname: customer.surname || '',
+      walkinPhone: customer.phone || prev.walkinPhone,
+    }));
+    setDuplicateCustomer(null);
+    setCustomerResults([]);
+    setErrors((prev) => ({ ...prev, customerName: null }));
+  };
+
+  const clearCustomer = () => {
+    setForm((prev) => ({
+      ...prev,
+      customerId: null,
+      walkinGivenName: '',
+      walkinMiddleName: '',
+      walkinSurname: '',
+      walkinPhone: '',
+    }));
+    setDuplicateCustomer(null);
+  };
+
+  const searchCustomers = async () => {
+    try {
+      const data = await customersApi.list({ q: customerSearch.trim(), limit: 10 });
+      setCustomerResults(data.customers || (Array.isArray(data) ? data : []));
+    } catch {
+      setCustomerResults([]);
+    }
+  };
+
+  const checkPhoneDuplicate = async () => {
+    const phone = form.walkinPhone.trim();
+    if (!phone || form.customerId) return;
+    try {
+      const existing = await customersApi.findByPhone(phone);
+      setDuplicateCustomer(existing?.id ? existing : null);
+    } catch {
+      setDuplicateCustomer(null);
+    }
   };
 
   const handleCustomerNameChange = (event) => {
@@ -237,6 +289,51 @@ export function OrderIntakeDrawer({ open, onClose, onCreated }) {
         <fieldset>
           <legend className="mb-3 text-[13px] font-medium text-ink-2">Customer</legend>
           <div className="space-y-3">
+            {form.customerId ? (
+              <div className="flex items-center justify-between gap-3 rounded-panel border border-brand-line bg-brand-soft px-3.5 py-2.5 text-[13px]">
+                <span className="font-medium text-ink">
+                  Existing customer:{' '}
+                  {[form.walkinGivenName, form.walkinMiddleName, form.walkinSurname].filter(Boolean).join(' ')}
+                  {form.walkinPhone ? <span className="text-muted"> · {form.walkinPhone}</span> : null}
+                </span>
+                <Button type="button" variant="ghost" size="sm" onClick={clearCustomer}>
+                  Clear
+                </Button>
+              </div>
+            ) : (
+              <div className="space-y-2">
+                <div className="flex items-end gap-2">
+                  <Input
+                    label="Existing customer (optional)"
+                    name="customerSearch"
+                    value={customerSearch}
+                    onChange={(event) => setCustomerSearch(event.target.value)}
+                    placeholder="Search name or phone"
+                    className="flex-1"
+                  />
+                  <Button type="button" variant="secondary" onClick={searchCustomers}>
+                    Search
+                  </Button>
+                </div>
+                {customerResults.length > 0 && (
+                  <ul className="divide-y divide-line rounded-panel border border-line bg-cloth px-3.5 text-[13px]">
+                    {customerResults.map((c) => (
+                      <li key={c.id}>
+                        <button
+                          type="button"
+                          onClick={() => applyCustomer(c)}
+                          className="flex w-full items-center justify-between gap-3 py-2.5 text-left hover:text-brand"
+                        >
+                          <span className="font-medium text-ink">{c.fullName}</span>
+                          <span className="text-muted">{c.phone || ''}</span>
+                        </button>
+                      </li>
+                    ))}
+                  </ul>
+                )}
+              </div>
+            )}
+
             {/* Walk-in name (single field that parses into parts) */}
             <Input
               label="Customer name"
@@ -261,10 +358,30 @@ export function OrderIntakeDrawer({ open, onClose, onCreated }) {
               name="phone"
               type="tel"
               value={form.walkinPhone}
-              onChange={(event) => setField('walkinPhone', event.target.value)}
+              onChange={(event) => {
+                setField('walkinPhone', event.target.value);
+                if (duplicateCustomer) setDuplicateCustomer(null);
+              }}
+              onBlur={checkPhoneDuplicate}
               placeholder="0917 000 0000"
               helperText="For pickup reminders."
             />
+            {duplicateCustomer && !form.customerId && (
+              <p className="flex flex-wrap items-center gap-x-2 gap-y-1 rounded-panel border border-amber-300 bg-amber-50 px-3.5 py-2.5 text-[12.5px] text-amber-900" role="status">
+                <CircleAlert className="h-4 w-4 shrink-0" aria-hidden="true" />
+                <span>
+                  A customer with this phone already exists:{' '}
+                  <strong>{duplicateCustomer.fullName}</strong>
+                </span>
+                <button
+                  type="button"
+                  onClick={() => applyCustomer(duplicateCustomer)}
+                  className="font-medium text-brand hover:underline"
+                >
+                  Use existing customer
+                </button>
+              </p>
+            )}
           </div>
         </fieldset>
 

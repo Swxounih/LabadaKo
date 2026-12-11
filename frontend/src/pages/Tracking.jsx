@@ -4,7 +4,6 @@ import { Check, CircleAlert, Clock, CreditCard, Package, Search, Weight } from '
 import { trackApi } from '../services/api';
 import { useApi } from '../hooks';
 import { Button, Card, EmptyState, StatusBadge } from '../components/ui';
-import PublicLayout from '../components/layout/PublicLayout';
 import {
   STATUS,
   STATUS_ORDER,
@@ -66,7 +65,6 @@ export function Tracking() {
   const historyByStatus = new Map((order?.history || []).map((entry) => [entry.status, entry]));
 
   return (
-    <PublicLayout>
       <div className="mx-auto max-w-2xl">
         <div className="text-center">
           <span className="inline-flex h-12 w-12 items-center justify-center rounded-full bg-brand-soft text-brand">
@@ -274,7 +272,6 @@ export function Tracking() {
           Questions about a pickup? Bring the stub or the claim number and the shop can pull up the order.
         </p>
       </div>
-    </PublicLayout>
   );
 }
 

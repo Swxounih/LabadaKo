@@ -307,9 +307,9 @@ export function Reports() {
         ['Claim no', 'Customer', 'Phone', 'Service', 'Weight (kg)', 'Total', 'Ready at', 'Days waiting'],
         ...(unclaimed || []).map((order) => [
           order.claimNo,
-          order.customerName,
-          order.phone,
-          getServiceLabel(order.serviceType),
+          order.customer?.fullName || order.customerName || '',
+          order.customer?.phone || order.phone || '',
+          order.service?.name || getServiceLabel(order.service?.code || order.serviceType),
           order.weightKg,
           order.total,
           formatDateOnly(order.readyAt?.slice(0, 10)),
@@ -595,16 +595,22 @@ export function Reports() {
                 columns={[
                   { key: 'claimNo', header: 'Claim no', className: 'font-mono text-[12px]' },
                   {
-                    key: 'customerName',
+                    key: 'customer',
                     header: 'Customer',
                     render: (_, row) => (
                       <div>
-                        <div className="font-medium text-ink">{row.customerName}</div>
-                        {row.phone && <div className="text-[11.5px] text-muted">{row.phone}</div>}
+                        <div className="font-medium text-ink">{row.customer?.fullName || row.customerName || '—'}</div>
+                        {(row.customer?.phone || row.phone) && (
+                          <div className="text-[11.5px] text-muted">{row.customer?.phone || row.phone}</div>
+                        )}
                       </div>
                     ),
                   },
-                  { key: 'serviceType', header: 'Service', render: (value) => getServiceLabel(value) },
+                  {
+                    key: 'service',
+                    header: 'Service',
+                    render: (_, row) => row.service?.name || getServiceLabel(row.service?.code || row.serviceType),
+                  },
                   {
                     key: 'total',
                     header: 'Total',
