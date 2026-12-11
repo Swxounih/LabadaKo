@@ -422,8 +422,10 @@ export function OrderDetailDrawer({ order, open, onClose, onChanged }) {
                     inputMode="decimal"
                     value={payAmount}
                     onChange={(e) => setPayAmount(e.target.value)}
+                    readOnly
+                    className="cursor-not-allowed bg-cloth-2 text-ink-2"
                     placeholder={formatPeso(Math.max(0, normalized.total - normalized.paidAmount))}
-                    helperText="Applied to the balance."
+                    helperText="Remaining balance due — applied in full."
                   />
                   <Select
                     label="Payment method"
