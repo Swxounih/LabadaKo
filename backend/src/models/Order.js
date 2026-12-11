@@ -248,8 +248,28 @@ function buildFilterClauses({ q, serviceId, customerId, paid, rush, userId } = {
 
   if (q) {
     const term = `%${q}%`;
-    clauses.push('(o.claim_no LIKE ? OR c.given_name LIKE ? OR c.surname LIKE ? OR o.walkin_given_name LIKE ? OR o.walkin_surname LIKE ? OR o.walkin_phone LIKE ? OR c.phone LIKE ?)');
+    const fields = [
+      'o.claim_no LIKE ?',
+      'c.given_name LIKE ?',
+      'c.middle_name LIKE ?',
+      'c.surname LIKE ?',
+      'o.walkin_given_name LIKE ?',
+      'o.walkin_middle_name LIKE ?',
+      'o.walkin_surname LIKE ?',
+    ];
     params.push(term, term, term, term, term, term, term);
+
+    // Phones are stored digits-only; match the query's digits against them
+    // (only when the query actually contains digits, so name searches
+    // don't broaden into phone matches).
+    const digits = String(q).replace(/\D/g, '');
+    if (digits) {
+      fields.push('o.walkin_phone LIKE ?', 'c.phone LIKE ?');
+      const phoneTerm = `%${digits}%`;
+      params.push(phoneTerm, phoneTerm);
+    }
+
+    clauses.push(`(${fields.join(' OR ')})`);
   }
 
   if (serviceId) {
@@ -302,8 +322,11 @@ async function listOrders({
     params.push(status);
   }
 
-  // Total count
-  const countRow = await queryOne(`SELECT COUNT(*) AS total FROM orders o ${where}`, params);
+  // Total count (needs the customers join: the q clause references c.* columns)
+  const countRow = await queryOne(
+    `SELECT COUNT(*) AS total FROM orders o LEFT JOIN customers c ON o.customer_id = c.id ${where}`,
+    params
+  );
   const total = Number(countRow?.total || 0);
 
   // Status counts (respect search/filters but not status tab)
