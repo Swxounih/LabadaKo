@@ -1,35 +1,80 @@
 /**
- * Order Model
- * Handles all database operations for orders table
- * Replaces the SQLite repository with MySQL
+ * Order Model v2
+ * Handles orders with normalized schema (customers, services, addons, users)
+ * Preserves historical pricing in orders table
  */
 const { query, queryOne, insert, execute, transaction } = require('../config/database');
 const { computePrice, generateClaimNo, round2 } = require('../utils/pricing');
 const { daysBetween, toLocalDate, getLocalToday, addDays, DEFAULT_TZ_OFFSET_HOURS } = require('../utils/dates');
+const Service = require('./Service');
 
 const ORDER_COLUMNS = `
-  id, claim_no, customer_name, phone, service_type, weight_kg, rush, addons,
-  base_price, addon_total, rush_fee, total, paid, status, notes,
-  created_at, ready_at, claimed_at
+  o.id, o.claim_no, o.customer_id, o.walkin_given_name, o.walkin_middle_name, o.walkin_surname, o.walkin_phone,
+  o.service_id, o.user_id, o.weight_kg, o.rush,
+  o.base_price, o.addon_total, o.rush_fee, o.total, o.paid, o.status, o.notes,
+  o.created_at, o.ready_at, o.claimed_at,
+  s.code as service_code, s.name as service_name, s.price_per_kg as service_price_per_kg, s.min_kg as service_min_kg,
+  u.username as created_by_username, u.given_name as created_by_given, u.surname as created_by_surname,
+  c.given_name as customer_given, c.middle_name as customer_middle, c.surname as customer_surname, c.phone as customer_phone, c.email as customer_email
 `;
 
 /**
- * Convert database row to camelCase domain object
- * @param {Object} row - Database row
- * @returns {Object|null} Domain object or null
+ * Convert database row to domain object
  */
 function toOrder(row) {
   if (!row) return null;
 
+  // Customer info (either linked customer or walk-in)
+  let customer = null;
+  if (row.customer_id) {
+    customer = {
+      id: row.customer_id,
+      givenName: row.customer_given,
+      middleName: row.customer_middle,
+      surname: row.customer_surname,
+      fullName: [row.customer_given, row.customer_middle, row.customer_surname].filter(Boolean).join(' '),
+      phone: row.customer_phone,
+      email: row.customer_email,
+    };
+  } else if (row.walkin_given_name || row.walkin_surname) {
+    customer = {
+      id: null,
+      givenName: row.walkin_given_name,
+      middleName: row.walkin_middle_name,
+      surname: row.walkin_surname,
+      fullName: [row.walkin_given_name, row.walkin_middle_name, row.walkin_surname].filter(Boolean).join(' '),
+      phone: row.walkin_phone,
+      email: null,
+      isWalkIn: true,
+    };
+  }
+
+  // Service info (snapshot from order + current from service table)
+  const service = {
+    id: row.service_id,
+    code: row.service_code,
+    name: row.service_name,
+    pricePerKg: parseFloat(row.service_price_per_kg),
+    minKg: parseFloat(row.service_min_kg),
+  };
+
+  // Created by user
+  const createdBy = row.created_by_username ? {
+    id: row.user_id,
+    username: row.created_by_username,
+    givenName: row.created_by_given,
+    surname: row.created_by_surname,
+    fullName: [row.created_by_given, row.created_by_surname].filter(Boolean).join(' '),
+  } : null;
+
   return {
     id: row.id,
     claimNo: row.claim_no,
-    customerName: row.customer_name,
-    phone: row.phone,
-    serviceType: row.service_type,
+    customer,
+    service,
+    createdBy,
     weightKg: parseFloat(row.weight_kg),
     rush: Boolean(row.rush),
-    addons: Array.isArray(row.addons) ? row.addons : (row.addons ? JSON.parse(row.addons) : []),
     base: parseFloat(row.base_price),
     addonTotal: parseFloat(row.addon_total),
     rushFee: parseFloat(row.rush_fee),
@@ -45,7 +90,6 @@ function toOrder(row) {
 
 /**
  * Get next claim number sequence for today
- * @returns {Promise<number>} Next sequence number
  */
 async function getNextClaimSequence() {
   const now = new Date();
@@ -61,24 +105,40 @@ async function getNextClaimSequence() {
 }
 
 /**
- * Create a new order
- * @param {Object} orderData - Order input data
- * @returns {Promise<Object>} Created order
+ * Create a new order with price computation and claim number generation
  */
 async function createOrder(orderData) {
   const {
-    customerName,
-    phone = '',
-    serviceType,
+    customerId = null,
+    walkinGivenName = null,
+    walkinMiddleName = null,
+    walkinSurname = null,
+    walkinPhone = null,
+    serviceId,
+    userId,
     weightKg,
     rush = false,
-    addons = [],
+    addonIds = [],
     paid = false,
-    notes = ''
+    notes = '',
   } = orderData;
 
-  // Compute price
-  const price = computePrice({ weightKg, serviceType, rush, addons });
+  // Validate service exists and get current price
+  const service = await Service.getServiceById(serviceId);
+  if (!service) throw new Error('Service not found');
+  if (!service.active) throw new Error('Service is not active');
+
+  // Validate addons and get current prices
+  const addons = await Service.getAddonsByIds(addonIds);
+  const activeAddons = addons.filter(a => a.active);
+
+  // Compute price using current service/addon prices
+  const price = computePrice({
+    weightKg,
+    serviceType: service.code,
+    rush,
+    addons: activeAddons.map(a => ({ code: a.code, price: a.price, type: a.type })),
+  });
 
   // Generate claim number
   const sequence = await getNextClaimSequence();
@@ -86,47 +146,73 @@ async function createOrder(orderData) {
 
   const createdAt = new Date();
 
-  const orderId = await insert(
-    `INSERT INTO orders (
-      claim_no, customer_name, phone, service_type, weight_kg, rush, addons,
-      base_price, addon_total, rush_fee, total, paid, status, notes, created_at
-    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'received', ?, ?)`,
-    [
-      claimNo,
-      customerName.trim(),
-      phone || '',
-      serviceType,
-      weightKg,
-      rush ? 1 : 0,
-      JSON.stringify(addons),
-      price.base,
-      price.addonTotal,
-      price.rushFee,
-      price.total,
-      paid ? 1 : 0,
-      notes || '',
-      createdAt
-    ]
-  );
+  return transaction(async (conn) => {
+    // Insert order with price snapshots
+    const orderId = await conn.execute(
+      `INSERT INTO orders (
+        claim_no, customer_id, walkin_given_name, walkin_middle_name, walkin_surname, walkin_phone,
+        service_id, user_id, weight_kg, rush,
+        base_price, addon_total, rush_fee, total, paid, status, notes, created_at
+      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'received', ?, ?)`,
+      [
+        claimNo,
+        customerId,
+        walkinGivenName,
+        walkinMiddleName,
+        walkinSurname,
+        walkinPhone,
+        serviceId,
+        userId,
+        weightKg,
+        rush ? 1 : 0,
+        price.base,
+        price.addonTotal,
+        price.rushFee,
+        price.total,
+        paid ? 1 : 0,
+        notes || '',
+        createdAt,
+      ]
+    );
 
-  // Insert initial status history
-  await insert(
-    'INSERT INTO status_history (order_id, status, changed_at) VALUES (?, ?, ?)',
-    [orderId, 'received', createdAt]
-  );
+    // Insert order_addons with price snapshots
+    for (const addon of activeAddons) {
+      await conn.execute(
+        `INSERT INTO order_addons (order_id, addon_id, quantity, price_at_time)
+         VALUES (?, ?, 1, ?)`,
+        [orderId, addon.id, addon.price]
+      );
+    }
 
-  // Return the created order
-  return findById(orderId);
+    // Insert initial status history
+    await conn.execute(
+      'INSERT INTO order_status_history (order_id, status, changed_by, changed_at) VALUES (?, ?, ?, ?)',
+      [orderId, 'received', userId, createdAt]
+    );
+
+    // Return full order
+    const [row] = await conn.query(
+      `SELECT ${ORDER_COLUMNS} FROM orders o
+       JOIN services s ON o.service_id = s.id
+       JOIN users u ON o.user_id = u.id
+       LEFT JOIN customers c ON o.customer_id = c.id
+       WHERE o.id = ?`,
+      [orderId]
+    );
+    return toOrder(row[0]);
+  });
 }
 
 /**
- * Find order by ID
- * @param {number} id - Order ID
- * @returns {Promise<Object|null>} Order or null
+ * Find order by ID with all relations
  */
 async function findById(id) {
   const row = await queryOne(
-    `SELECT ${ORDER_COLUMNS} FROM orders WHERE id = ?`,
+    `SELECT ${ORDER_COLUMNS} FROM orders o
+     JOIN services s ON o.service_id = s.id
+     JOIN users u ON o.user_id = u.id
+     LEFT JOIN customers c ON o.customer_id = c.id
+     WHERE o.id = ?`,
     [id]
   );
   return toOrder(row);
@@ -134,48 +220,57 @@ async function findById(id) {
 
 /**
  * Find order by claim number
- * @param {string} claimNo - Claim number
- * @returns {Promise<Object|null>} Order or null
  */
 async function findByClaimNo(claimNo) {
   const row = await queryOne(
-    `SELECT ${ORDER_COLUMNS} FROM orders WHERE claim_no = ?`,
+    `SELECT ${ORDER_COLUMNS} FROM orders o
+     JOIN services s ON o.service_id = s.id
+     JOIN users u ON o.user_id = u.id
+     LEFT JOIN customers c ON o.customer_id = c.id
+     WHERE o.claim_no = ?`,
     [claimNo.toUpperCase().trim()]
   );
   return toOrder(row);
 }
 
 /**
- * Build reusable WHERE clauses for order filters.
- * Kept separate from status so the status counts can ignore the active tab.
- * @param {Object} filters - Search, service, payment and rush filters
- * @returns {{sql: string, params: Array}} Clause fragment and params
+ * Build reusable WHERE clauses for order filters (excludes status)
  */
-function buildFilterClauses({ q, service, paid, rush } = {}) {
+function buildFilterClauses({ q, serviceId, customerId, paid, rush, userId } = {}) {
   const clauses = [];
   const params = [];
 
   if (q) {
-    const searchTerm = `%${q}%`;
-    clauses.push('(claim_no LIKE ? OR customer_name LIKE ? OR phone LIKE ?)');
-    params.push(searchTerm, searchTerm, searchTerm);
+    const term = `%${q}%`;
+    clauses.push('(o.claim_no LIKE ? OR c.given_name LIKE ? OR c.surname LIKE ? OR o.walkin_given_name LIKE ? OR o.walkin_surname LIKE ? OR o.walkin_phone LIKE ? OR c.phone LIKE ?)');
+    params.push(term, term, term, term, term, term, term);
   }
 
-  if (service) {
-    clauses.push('service_type = ?');
-    params.push(service);
+  if (serviceId) {
+    clauses.push('o.service_id = ?');
+    params.push(serviceId);
+  }
+
+  if (customerId) {
+    clauses.push('o.customer_id = ?');
+    params.push(customerId);
   }
 
   if (paid === 'paid' || paid === true || paid === '1') {
-    clauses.push('paid = 1');
+    clauses.push('o.paid = 1');
   } else if (paid === 'unpaid' || paid === false || paid === '0') {
-    clauses.push('paid = 0');
+    clauses.push('o.paid = 0');
   }
 
   if (rush === '1' || rush === true || rush === 'true') {
-    clauses.push('rush = 1');
+    clauses.push('o.rush = 1');
   } else if (rush === '0' || rush === false || rush === 'false') {
-    clauses.push('rush = 0');
+    clauses.push('o.rush = 0');
+  }
+
+  if (userId) {
+    clauses.push('o.user_id = ?');
+    params.push(userId);
   }
 
   return {
@@ -185,38 +280,31 @@ function buildFilterClauses({ q, service, paid, rush } = {}) {
 }
 
 /**
- * List orders with optional filters
- * @param {Object} filters - Filter options
- * @param {string} [filters.status] - Filter by status
- * @param {string} [filters.q] - Search query (claim_no, customer_name, phone)
- * @param {string} [filters.service] - Filter by service type
- * @param {string} [filters.paid] - "paid" or "unpaid"
- * @param {string} [filters.rush] - "1" or "0"
- * @param {string} [filters.sort] - newest | oldest | total | waiting
- * @param {number} [filters.page=1] - Page number
- * @param {number} [filters.limit=50] - Items per page
- * @returns {Promise<Object>} { orders, counts, pagination }
+ * List orders with filters, pagination, and status counts
  */
-async function listOrders({ status, q, service, paid, rush, sort = 'newest', page = 1, limit = 50 } = {}) {
-  const base = buildFilterClauses({ q, service, paid, rush });
+async function listOrders({
+  status, q, serviceId, customerId, paid, rush, userId,
+  sort = 'newest', page = 1, limit = 50
+} = {}) {
+  const base = buildFilterClauses({ q, serviceId, customerId, paid, rush, userId });
 
   let where = `WHERE 1=1${base.sql}`;
   const params = [...base.params];
 
   if (status) {
-    where += ' AND status = ?';
+    where += ' AND o.status = ?';
     params.push(status);
   }
 
-  const countRow = await queryOne(
-    `SELECT COUNT(*) AS total FROM orders ${where}`,
-    params
-  );
+  // Total count
+  const countRow = await queryOne(`SELECT COUNT(*) AS total FROM orders o ${where}`, params);
   const total = Number(countRow?.total || 0);
 
-  // Status counts respect search/service/payment/rush, but not the status tab.
+  // Status counts (respect search/filters but not status tab)
   const countRows = await query(
-    `SELECT status, COUNT(*) AS count FROM orders WHERE 1=1${base.sql} GROUP BY status`,
+    `SELECT o.status, COUNT(*) AS count FROM orders o
+     LEFT JOIN customers c ON o.customer_id = c.id
+     WHERE 1=1${base.sql} GROUP BY o.status`,
     base.params
   );
 
@@ -228,36 +316,82 @@ async function listOrders({ status, q, service, paid, rush, sort = 'newest', pag
   }
 
   const sortSql = {
-    newest: 'id DESC',
-    oldest: 'id ASC',
-    total: 'total DESC, id DESC',
-    waiting: 'COALESCE(ready_at, created_at) ASC, id ASC',
-  }[sort] || 'id DESC';
+    newest: 'o.id DESC',
+    oldest: 'o.id ASC',
+    total: 'o.total DESC, o.id DESC',
+    waiting: 'COALESCE(o.ready_at, o.created_at) ASC, o.id ASC',
+  }[sort] || 'o.id DESC';
 
   const rows = await query(
-    `SELECT ${ORDER_COLUMNS} FROM orders ${where} ORDER BY ${sortSql} LIMIT ? OFFSET ?`,
+    `SELECT ${ORDER_COLUMNS} FROM orders o
+     JOIN services s ON o.service_id = s.id
+     JOIN users u ON o.user_id = u.id
+     LEFT JOIN customers c ON o.customer_id = c.id
+     ${where} ORDER BY ${sortSql} LIMIT ? OFFSET ?`,
     [...params, limit, (page - 1) * limit]
   );
 
   return {
     orders: rows.map(toOrder),
     counts,
-    pagination: {
-      page,
-      limit,
-      totalItems: total,
-      totalPages: Math.ceil(total / limit),
-    },
+    pagination: { page, limit, totalItems: total, totalPages: Math.ceil(total / limit) },
   };
 }
 
 /**
- * Update order status (with timestamp handling)
- * @param {number} id - Order ID
- * @param {string} status - New status
- * @returns {Promise<Object|null>} Updated order or null
+ * Get order addons (with price snapshots)
  */
-async function updateStatus(id, status) {
+async function getOrderAddons(orderId) {
+  const rows = await query(
+    `SELECT oa.*, a.code, a.name, a.type
+     FROM order_addons oa
+     JOIN addons a ON oa.addon_id = a.id
+     WHERE oa.order_id = ?
+     ORDER BY oa.created_at`,
+    [orderId]
+  );
+  return rows.map(r => ({
+    id: r.id,
+    addonId: r.addon_id,
+    code: r.code,
+    name: r.name,
+    type: r.type,
+    quantity: r.quantity,
+    priceAtTime: parseFloat(r.price_at_time),
+    lineTotal: parseFloat(r.price_at_time) * r.quantity,
+  }));
+}
+
+/**
+ * Get order status history
+ */
+async function getOrderStatusHistory(orderId) {
+  const rows = await query(
+    `SELECT osh.*, u.username, u.given_name, u.surname
+     FROM order_status_history osh
+     LEFT JOIN users u ON osh.changed_by = u.id
+     WHERE osh.order_id = ?
+     ORDER BY osh.changed_at`,
+    [orderId]
+  );
+  return rows.map(r => ({
+    id: r.id,
+    status: r.status,
+    changedBy: r.changed_by ? {
+      id: r.changed_by,
+      username: r.username,
+      givenName: r.given_name,
+      surname: r.surname,
+      fullName: [r.given_name, r.surname].filter(Boolean).join(' '),
+    } : null,
+    changedAt: r.changed_at,
+  }));
+}
+
+/**
+ * Update order status (with timestamp handling and history)
+ */
+async function updateStatus(id, status, changedBy) {
   const now = new Date();
 
   let sql = 'UPDATE orders SET status = ?';
@@ -276,105 +410,149 @@ async function updateStatus(id, status) {
 
   const affected = await execute(sql, params);
 
-  if (affected === 0) {
-    return null;
-  }
+  if (affected === 0) return null;
 
   // Insert status history
   await insert(
-    'INSERT INTO status_history (order_id, status, changed_at) VALUES (?, ?, ?)',
-    [id, status, now]
+    'INSERT INTO order_status_history (order_id, status, changed_by, changed_at) VALUES (?, ?, ?, ?)',
+    [id, status, changedBy, now]
   );
 
   return findById(id);
 }
 
 /**
- * Mark order as paid
- * @param {number} id - Order ID
- * @returns {Promise<Object|null>} Updated order or null
+ * Mark order as paid (legacy - use payments table for new payments)
  */
 async function markPaid(id) {
-  const affected = await execute(
-    'UPDATE orders SET paid = 1 WHERE id = ?',
-    [id]
-  );
-
-  if (affected === 0) {
-    return null;
-  }
-
+  const affected = await execute('UPDATE orders SET paid = 1 WHERE id = ?', [id]);
+  if (affected === 0) return null;
   return findById(id);
+}
+
+/**
+ * Record a payment
+ */
+async function recordPayment(paymentData) {
+  const { orderId, amount, method, reference, receivedBy, notes } = paymentData;
+
+  return transaction(async (conn) => {
+    // Insert payment
+    const paymentId = await conn.execute(
+      `INSERT INTO payments (order_id, amount, method, reference, received_by, notes)
+       VALUES (?, ?, ?, ?, ?, ?)`,
+      [orderId, amount, method, reference || null, receivedBy, notes || null]
+    );
+
+    // Check if order should be marked paid
+    const [paidRow] = await conn.query(
+      `SELECT COALESCE(SUM(amount), 0) as paid_total, o.total
+       FROM payments p JOIN orders o ON p.order_id = o.id
+       WHERE p.order_id = ?`,
+      [orderId]
+    );
+    const paidTotal = parseFloat(paidRow[0]?.paid_total || 0);
+    const orderTotal = parseFloat(paidRow[0]?.total || 0);
+
+    if (paidTotal >= orderTotal) {
+      await conn.execute('UPDATE orders SET paid = 1 WHERE id = ?', [orderId]);
+    }
+
+    // Return payment with order
+    const [payment] = await conn.query(
+      `SELECT p.*, o.claim_no, o.total
+       FROM payments p JOIN orders o ON p.order_id = o.id
+       WHERE p.id = ?`,
+      [paymentId]
+    );
+    return payment[0];
+  });
+}
+
+/**
+ * Get payments for an order
+ */
+async function getOrderPayments(orderId) {
+  const rows = await query(
+    `SELECT p.*, u.username, u.given_name, u.surname
+     FROM payments p
+     LEFT JOIN users u ON p.received_by = u.id
+     WHERE p.order_id = ?
+     ORDER BY p.created_at`,
+    [orderId]
+  );
+  return rows.map(r => ({
+    id: r.id,
+    orderId: r.order_id,
+    amount: parseFloat(r.amount),
+    method: r.method,
+    reference: r.reference,
+    receivedBy: r.received_by ? {
+      id: r.received_by,
+      username: r.username,
+      givenName: r.given_name,
+      surname: r.surname,
+      fullName: [r.given_name, r.surname].filter(Boolean).join(' '),
+    } : null,
+    notes: r.notes,
+    createdAt: r.created_at,
+  }));
 }
 
 /**
  * Find orders ready for pickup (for unclaimed report)
- * @returns {Promise<Array>} Orders with status 'ready'
  */
 async function findReady() {
   const rows = await query(
-    `SELECT ${ORDER_COLUMNS} FROM orders WHERE status = 'ready' ORDER BY ready_at`
+    `SELECT ${ORDER_COLUMNS} FROM orders o
+     JOIN services s ON o.service_id = s.id
+     JOIN users u ON o.user_id = u.id
+     LEFT JOIN customers c ON o.customer_id = c.id
+     WHERE o.status = 'ready' ORDER BY o.ready_at`
   );
   return rows.map(toOrder);
 }
 
 /**
  * Find all orders (for reports)
- * @returns {Promise<Array>} All orders
  */
 async function findAll() {
   const rows = await query(
-    `SELECT ${ORDER_COLUMNS} FROM orders ORDER BY id`
+    `SELECT ${ORDER_COLUMNS} FROM orders o
+     JOIN services s ON o.service_id = s.id
+     JOIN users u ON o.user_id = u.id
+     LEFT JOIN customers c ON o.customer_id = c.id
+     ORDER BY o.id`
   );
   return rows.map(toOrder);
 }
 
 /**
- * Find orders by date (local date)
- * @param {string} date - Local date (YYYY-MM-DD)
- * @param {number} offsetHours - Timezone offset
- * @returns {Promise<Array>} Orders created on that date
+ * Find orders by local date
  */
 async function findByDate(date, offsetHours = 8) {
-  // We need to find orders where the local date matches
-  // This is a bit tricky with MySQL - we'll filter in JS for simplicity
-  // For better performance, we could add a computed column or use DATE(CONVERT_TZ())
   const allOrders = await findAll();
   return allOrders.filter(order => toLocalDate(order.createdAt, offsetHours) === date);
 }
 
 /**
- * Count orders by claim number prefix (for claim number generation)
- * @param {string} prefix - Claim number prefix (e.g., "LS-20261208-")
- * @returns {Promise<number>} Count
- */
-async function countByClaimPrefix(prefix) {
-  const result = await queryOne(
-    'SELECT COUNT(*) as count FROM orders WHERE claim_no LIKE ?',
-    [`${prefix}%`]
-  );
-  return result?.count || 0;
-}
-
-/**
- * Find orders created between two local dates (inclusive)
- * @param {string} from - Start date (YYYY-MM-DD)
- * @param {string} to - End date (YYYY-MM-DD)
- * @returns {Promise<Array>} Orders in range
+ * Find orders between two local dates (inclusive)
  */
 async function findBetween(from, to) {
   const rows = await query(
-    `SELECT ${ORDER_COLUMNS} FROM orders
-     WHERE DATE(created_at) BETWEEN ? AND ?
-     ORDER BY created_at ASC, id ASC`,
+    `SELECT ${ORDER_COLUMNS} FROM orders o
+     JOIN services s ON o.service_id = s.id
+     JOIN users u ON o.user_id = u.id
+     LEFT JOIN customers c ON o.customer_id = c.id
+     WHERE DATE(o.created_at) BETWEEN ? AND ?
+     ORDER BY o.created_at ASC, o.id ASC`,
     [from, to]
   );
   return rows.map(toOrder);
 }
 
 /**
- * Get order statistics for the dashboard
- * @returns {Promise<Object>} Statistics
+ * Get order statistics for dashboard
  */
 async function getStatistics() {
   const [totals, statusRows, todayRow, yesterdayRow, weekRows, opsRow] = await Promise.all([
@@ -395,16 +573,14 @@ async function getStatistics() {
         COALESCE(SUM(weight_kg), 0) AS kg,
         COALESCE(SUM(total), 0) AS sales,
         COALESCE(SUM(CASE WHEN paid = 1 THEN total ELSE 0 END), 0) AS collected
-      FROM orders
-      WHERE DATE(created_at) = CURDATE()
+      FROM orders WHERE DATE(created_at) = CURDATE()
     `),
     queryOne(`
       SELECT
         COUNT(*) AS orders,
         COALESCE(SUM(total), 0) AS sales,
         COALESCE(SUM(CASE WHEN paid = 1 THEN total ELSE 0 END), 0) AS collected
-      FROM orders
-      WHERE DATE(created_at) = CURDATE() - INTERVAL 1 DAY
+      FROM orders WHERE DATE(created_at) = CURDATE() - INTERVAL 1 DAY
     `),
     query(`
       SELECT
@@ -479,13 +655,16 @@ module.exports = {
   findById,
   findByClaimNo,
   listOrders,
+  getOrderAddons,
+  getOrderStatusHistory,
   updateStatus,
   markPaid,
+  recordPayment,
+  getOrderPayments,
   findReady,
   findAll,
   findByDate,
   findBetween,
-  countByClaimPrefix,
   getStatistics,
   toOrder,
 };

@@ -1,11 +1,13 @@
 /**
- * Database Seed Script
- * Populates sample data
+ * Database Seed Script v2
+ * Populates sample data for 13-table schema
+ * Uses bcrypt for password hashing
  */
 require('dotenv').config();
 const fs = require('fs');
 const path = require('path');
 const mysql = require('mysql2/promise');
+const bcrypt = require('bcryptjs');
 
 async function seedDatabase() {
   const connection = await mysql.createConnection({
@@ -17,12 +19,49 @@ async function seedDatabase() {
   });
 
   try {
-    // Read and execute seeds
-    const seedsPath = path.join(__dirname, '..', '..', 'database', 'seeds.sql');
+    // 1. Create default users with bcrypt password hashes FIRST
+    // (referenced by orders in seed data)
+    const defaultPassword = 'changeme123';
+    const hash = await bcrypt.hash(defaultPassword, 12);
+
+    // Owner user (id=1)
+    await connection.query(
+      `INSERT IGNORE INTO users (id, username, password_hash, given_name, surname, role_id, active)
+       VALUES (1, 'owner', ?, 'System', 'Owner', 1, 1)`,
+      [hash]
+    );
+
+    // Employee user (id=2)
+    await connection.query(
+      `INSERT IGNORE INTO users (id, username, password_hash, given_name, surname, role_id, active)
+       VALUES (2, 'staff', ?, 'Staff', 'Member', 2, 1)`,
+      [hash]
+    );
+
+    // 2. Read and execute seeds_v2.sql (reference data + sample customers/orders/payments)
+    const seedsPath = path.join(__dirname, '..', '..', 'database', 'seeds_v2.sql');
     const seeds = fs.readFileSync(seedsPath, 'utf8');
 
-    // Split by semicolon and execute each statement
-    const statements = seeds.split(';').filter(s => s.trim());
+    // Parse SQL statements properly - accumulate lines until semicolon (ignoring trailing comments)
+    const statements = [];
+    let currentStatement = '';
+    for (const line of seeds.split('\n')) {
+      const trimmed = line.trim();
+      if (!trimmed || trimmed.startsWith('--')) {
+        continue;
+      }
+      currentStatement += line + '\n';
+      // Check if line has a semicolon before any trailing comment
+      const beforeComment = trimmed.split('--')[0].trim();
+      if (beforeComment.endsWith(';')) {
+        statements.push(currentStatement.trim());
+        currentStatement = '';
+      }
+    }
+    // Handle any remaining statement
+    if (currentStatement.trim()) {
+      statements.push(currentStatement.trim());
+    }
 
     for (const statement of statements) {
       if (statement.trim()) {
@@ -31,6 +70,9 @@ async function seedDatabase() {
     }
 
     console.log('✓ Seed data inserted successfully');
+    console.log('  Default users created:');
+    console.log('    owner / changeme123 (OWNER role)');
+    console.log('    staff / changeme123 (EMPLOYEE role)');
 
   } catch (error) {
     console.error('✗ Seeding failed:', error.message);

@@ -26,8 +26,8 @@ async function initDatabase() {
     // Switch to database
     await connection.query(`USE \`${dbName}\``);
 
-    // Read and execute schema
-    const schemaPath = path.join(__dirname, '..', '..', 'database', 'schema.sql');
+    // Read and execute schema (v2 = 13 tables)
+    const schemaPath = path.join(__dirname, '..', '..', 'database', 'schema_v2.sql');
     const schema = fs.readFileSync(schemaPath, 'utf8');
 
     // Split by semicolon and execute each statement

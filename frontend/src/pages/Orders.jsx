@@ -3,6 +3,7 @@ import { useSearchParams } from 'react-router-dom';
 import { ClipboardList, Plus, Search, X } from 'lucide-react';
 import { catalogApi, ordersApi } from '../services/api';
 import { useApi } from '../hooks';
+import { useAuth } from '../hooks/useAuth';
 import { Button, EmptyState, PageHeader, Skeleton } from '../components/ui';
 import { OrderDetailDrawer, OrderFilters, OrderIntakeDrawer, OrderTile } from '../components/orders';
 import { cn, getNextStatus } from '../utils';
@@ -19,6 +20,7 @@ const FALLBACK_SERVICES = [
  * Orders — every bag of laundry in the shop, as tickets you can act on.
  */
 export function Orders() {
+  const { user } = useAuth();
   const [searchParams, setSearchParams] = useSearchParams();
   const searchRef = useRef(null);
   const searchTimer = useRef(null);
@@ -137,7 +139,7 @@ export function Orders() {
   const handleAdvance = (order) => {
     const next = getNextStatus(order.status);
     if (!next) return;
-    runTileAction(order, () => ordersApi.updateStatus(order.id, next));
+    runTileAction(order, () => ordersApi.updateStatus(order.id, next, user?.id));
   };
 
   const handlePay = (order) => runTileAction(order, () => ordersApi.markPaid(order.id));

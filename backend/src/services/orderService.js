@@ -1,65 +1,77 @@
 /**
- * Order Service
- * Business logic for order management
+ * Order Service v2
+ * Business logic for order management with normalized schema
  * Knows the rules, never SQL, never req/res
  */
 const Order = require('../models/Order');
-const StatusHistory = require('../models/StatusHistory');
-const { STATUSES, nextStatus, isValidTransition } = require('../utils/status');
+const { STATUSES, isValidTransition } = require('../utils/status');
 const { badRequest, notFound } = require('../middleware/errorHandler');
 
 /**
- * Create order service with injected dependencies
- * @param {Object} deps - Dependencies
+ * Create order service
  * @returns {Object} Order service methods
  */
-function createOrderService({ orderRepo = Order, historyRepo = StatusHistory } = {}) {
+function createOrderService() {
   /**
-   * Attach history to order object
+   * Attach history and addons to order object
    * @param {Object} order - Order object
-   * @returns {Promise<Object>} Order with history
+   * @returns {Promise<Object>} Order with history and addons
    */
-  async function withHistory(order) {
+  async function withDetails(order) {
     if (!order) return null;
-    const history = await historyRepo.listByOrder(order.id);
-    return { ...order, history };
+    const [history, addons] = await Promise.all([
+      Order.getOrderStatusHistory(order.id),
+      Order.getOrderAddons(order.id),
+    ]);
+    return { ...order, history, addons };
   }
 
   return {
     /**
      * Create a new order
-     * @param {Object} input - Order input
+     * @param {Object} input - Order input (v2 format)
      * @returns {Promise<Object>} Created order with history
      */
     async create(input) {
       const {
-        customerName,
-        phone = '',
-        serviceType,
+        customerId = null,
+        walkinGivenName = null,
+        walkinMiddleName = null,
+        walkinSurname = null,
+        walkinPhone = null,
+        serviceId,
+        userId,
         weightKg,
         rush = false,
-        addons = [],
+        addonIds = [],
         paid = false,
         notes = ''
       } = input || {};
 
       // Validation
-      if (!customerName || !String(customerName).trim()) {
+      if (!customerId && (!walkinGivenName || !walkinSurname)) {
         throw badRequest('Customer name is required');
       }
+      if (!serviceId) throw badRequest('Service is required');
+      if (!userId) throw badRequest('User ID is required');
+      if (!weightKg || weightKg <= 0) throw badRequest('Weight must be greater than 0');
 
-      const order = await orderRepo.createOrder({
-        customerName: String(customerName).trim(),
-        phone,
-        serviceType,
+      const order = await Order.createOrder({
+        customerId,
+        walkinGivenName,
+        walkinMiddleName,
+        walkinSurname,
+        walkinPhone,
+        serviceId,
+        userId,
         weightKg: Number(weightKg),
         rush: !!rush,
-        addons,
+        addonIds,
         paid: !!paid,
         notes
       });
 
-      return withHistory(order);
+      return withDetails(order);
     },
 
     /**
@@ -68,39 +80,40 @@ function createOrderService({ orderRepo = Order, historyRepo = StatusHistory } =
      * @returns {Promise<Object>} Orders with pagination
      */
     async list(filters = {}) {
-      return orderRepo.listOrders(filters);
+      return Order.listOrders(filters);
     },
 
     /**
-     * Get order by ID (staff view - includes history)
+     * Get order by ID (staff view - includes history and addons)
      * @param {number} id - Order ID
-     * @returns {Promise<Object>} Order with history
+     * @returns {Promise<Object>} Order with history and addons
      */
     async getById(id) {
-      const order = await orderRepo.findById(id);
+      const order = await Order.findById(id);
       if (!order) throw notFound('Order not found');
-      return withHistory(order);
+      return withDetails(order);
     },
 
     /**
-     * Get order by claim number (public view - includes history)
+     * Get order by claim number (public view - includes history and addons)
      * @param {string} claimNo - Claim number
-     * @returns {Promise<Object>} Order with history
+     * @returns {Promise<Object>} Order with history and addons
      */
     async getByClaimNo(claimNo) {
-      const order = await orderRepo.findByClaimNo(claimNo);
+      const order = await Order.findByClaimNo(claimNo);
       if (!order) throw notFound('No order found for that claim stub number');
-      return withHistory(order);
+      return withDetails(order);
     },
 
     /**
      * Advance order status (one step forward only)
      * @param {number} id - Order ID
      * @param {string} status - Target status
+     * @param {number} changedBy - User ID making the change
      * @returns {Promise<Object>} Updated order
      */
-    async advanceStatus(id, status) {
-      const order = await orderRepo.findById(id);
+    async advanceStatus(id, status, changedBy) {
+      const order = await Order.findById(id);
       if (!order) throw notFound('Order not found');
 
       if (!STATUSES.includes(status)) {
@@ -111,21 +124,40 @@ function createOrderService({ orderRepo = Order, historyRepo = StatusHistory } =
         throw badRequest(`Cannot change status from ${order.status} to ${status}`);
       }
 
-      const updatedOrder = await orderRepo.updateStatus(id, status);
-      return withHistory(updatedOrder);
+      const updatedOrder = await Order.updateStatus(id, status, changedBy);
+      return withDetails(updatedOrder);
     },
 
     /**
-     * Mark order as paid
-     * @param {number} id - Order ID
-     * @returns {Promise<Object>} Updated order
+     * Record a payment for an order
+     * @param {Object} input - Payment input
+     * @returns {Promise<Object>} Updated order with payment
      */
-    async markPaid(id) {
-      const order = await orderRepo.findById(id);
+    async recordPayment(input) {
+      const { orderId, amount, method, reference, receivedBy, notes } = input || {};
+
+      if (!orderId) throw badRequest('Order ID is required');
+      if (!amount || amount <= 0) throw badRequest('Amount must be greater than 0');
+      if (!method) throw badRequest('Payment method is required');
+      if (!receivedBy) throw badRequest('Received by user ID is required');
+
+      const order = await Order.findById(orderId);
       if (!order) throw notFound('Order not found');
 
-      const updatedOrder = await orderRepo.markPaid(id);
-      return withHistory(updatedOrder);
+      const payment = await Order.recordPayment({ orderId, amount, method, reference, receivedBy, notes });
+      const updatedOrder = await Order.findById(orderId);
+      return { order: await withDetails(updatedOrder), payment };
+    },
+
+    /**
+     * Get payments for an order
+     * @param {number} id - Order ID
+     * @returns {Promise<Array>} Payment history
+     */
+    async getPayments(id) {
+      const order = await Order.findById(id);
+      if (!order) throw notFound('Order not found');
+      return Order.getOrderPayments(id);
     },
 
     /**
@@ -133,7 +165,7 @@ function createOrderService({ orderRepo = Order, historyRepo = StatusHistory } =
      * @returns {Promise<Object>} Statistics
      */
     async getStatistics() {
-      return orderRepo.getStatistics();
+      return Order.getStatistics();
     },
   };
 }

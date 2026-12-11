@@ -1,6 +1,7 @@
 /**
- * API Service
+ * API Service v2
  * Centralized API client for backend communication
+ * Includes credentials for session cookies
  */
 
 // API base URL - defaults to local development
@@ -16,6 +17,7 @@ async function request(endpoint, options = {}) {
   const url = `${API_BASE}${endpoint}`;
 
   const config = {
+    credentials: 'include', // Include cookies for session auth
     headers: {
       'Content-Type': 'application/json',
       ...options.headers,
@@ -78,6 +80,20 @@ export const api = {
 };
 
 /**
+ * Auth API
+ */
+export const authApi = {
+  // POST /api/auth/login
+  login: (data) => api.post('/auth/login', data),
+
+  // POST /api/auth/logout
+  logout: () => api.post('/auth/logout'),
+
+  // GET /api/auth/me
+  me: () => api.get('/auth/me'),
+};
+
+/**
  * Catalog API
  */
 export const catalogApi = {
@@ -105,9 +121,15 @@ export const ordersApi = {
   get: (id) => api.get(`/orders/${id}`),
 
   // PATCH /api/orders/:id/status
-  updateStatus: (id, status) => api.patch(`/orders/${id}/status`, { status }),
+  updateStatus: (id, status, changedBy) => api.patch(`/orders/${id}/status`, { status, changedBy }),
 
-  // PATCH /api/orders/:id/pay
+  // POST /api/orders/:id/payments (new payment endpoint)
+  recordPayment: (id, data) => api.post(`/orders/${id}/payments`, data),
+
+  // GET /api/orders/:id/payments
+  getPayments: (id) => api.get(`/orders/${id}/payments`),
+
+  // PATCH /api/orders/:id/pay (legacy)
   markPaid: (id) => api.patch(`/orders/${id}/pay`),
 
   // GET /api/orders/stats

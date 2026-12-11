@@ -1,6 +1,6 @@
 /**
- * Order Controller
- * Handles order management endpoints
+ * Order Controller v2
+ * Handles order management endpoints with normalized schema
  */
 const { createOrderService } = require('../services/orderService');
 
@@ -10,17 +10,19 @@ module.exports = {
   /**
    * GET /api/orders
    * List orders with optional search and status filter
-   * Query params: q (search), status, page, limit
+   * Query params: q (search), status, serviceId, customerId, paid, rush, userId, sort, page, limit
    */
   async list(req, res, next) {
     try {
-      const { status, q, service, paid, rush, sort, page, limit } = req.query;
+      const { status, q, serviceId, customerId, paid, rush, userId, sort, page, limit } = req.query;
       const result = await orderService.list({
         status,
         q,
-        service,
+        serviceId: serviceId ? parseInt(serviceId, 10) : undefined,
+        customerId: customerId ? parseInt(customerId, 10) : undefined,
         paid,
         rush,
+        userId: userId ? parseInt(userId, 10) : undefined,
         sort: sort || 'newest',
         page: page ? parseInt(page, 10) : 1,
         limit: limit ? parseInt(limit, 10) : 50,
@@ -34,6 +36,8 @@ module.exports = {
   /**
    * POST /api/orders
    * Create a new order
+   * Body: customerId, walkinGivenName, walkinMiddleName, walkinSurname, walkinPhone,
+   *       serviceId, userId, weightKg, rush, addonIds[], paid, notes
    */
   async create(req, res, next) {
     try {
@@ -46,7 +50,7 @@ module.exports = {
 
   /**
    * GET /api/orders/:id
-   * Get order detail with status history
+   * Get order detail with status history and addons
    */
   async detail(req, res, next) {
     try {
@@ -61,17 +65,21 @@ module.exports = {
   /**
    * PATCH /api/orders/:id/status
    * Advance order status (one step forward)
+   * Body: status, changedBy (userId)
    */
   async updateStatus(req, res, next) {
     try {
       const id = req.params.idNum;
-      const { status } = req.body;
+      const { status, changedBy } = req.body;
 
       if (!status) {
         return next({ message: 'Status is required', statusCode: 400 });
       }
+      if (!changedBy) {
+        return next({ message: 'changedBy (userId) is required', statusCode: 400 });
+      }
 
-      const order = await orderService.advanceStatus(id, status);
+      const order = await orderService.advanceStatus(id, status, changedBy);
       res.json(order);
     } catch (err) {
       next(err);
@@ -79,14 +87,48 @@ module.exports = {
   },
 
   /**
-   * PATCH /api/orders/:id/pay
-   * Mark order as paid
+   * POST /api/orders/:id/payments
+   * Record a payment for an order
+   * Body: amount, method, reference, receivedBy, notes
    */
-  async pay(req, res, next) {
+  async recordPayment(req, res, next) {
+    try {
+      const orderId = req.params.idNum;
+      const { amount, method, reference, receivedBy, notes } = req.body;
+
+      if (!amount || amount <= 0) {
+        return next({ message: 'Amount must be greater than 0', statusCode: 400 });
+      }
+      if (!method) {
+        return next({ message: 'Payment method is required', statusCode: 400 });
+      }
+      if (!receivedBy) {
+        return next({ message: 'receivedBy (userId) is required', statusCode: 400 });
+      }
+
+      const result = await orderService.recordPayment({
+        orderId,
+        amount,
+        method,
+        reference,
+        receivedBy,
+        notes,
+      });
+      res.status(201).json(result);
+    } catch (err) {
+      next(err);
+    }
+  },
+
+  /**
+   * GET /api/orders/:id/payments
+   * Get payment history for an order
+   */
+  async getPayments(req, res, next) {
     try {
       const id = req.params.idNum;
-      const order = await orderService.markPaid(id);
-      res.json(order);
+      const payments = await orderService.getPayments(id);
+      res.json(payments);
     } catch (err) {
       next(err);
     }
@@ -100,6 +142,21 @@ module.exports = {
     try {
       const statistics = await orderService.getStatistics();
       res.json(statistics);
+    } catch (err) {
+      next(err);
+    }
+  },
+
+  /**
+   * PATCH /api/orders/:id/mark-paid (legacy - use payments endpoint)
+   * Mark order as paid (for backward compatibility)
+   */
+  async pay(req, res, next) {
+    try {
+      const id = req.params.idNum;
+      // Legacy: just mark as paid without payment record
+      const order = await orderService.markPaid(id);
+      res.json(order);
     } catch (err) {
       next(err);
     }

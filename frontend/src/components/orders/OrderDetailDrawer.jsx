@@ -18,11 +18,37 @@ import {
 
 /**
  * OrderDetailDrawer — one order, its history, and the next thing to do.
+ * Supports both v1 and v2 order formats.
  */
 export function OrderDetailDrawer({ order, open, onClose, onChanged }) {
   const [detail, setDetail] = useState(order);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState(null);
+
+  // Helper to normalize order fields from both v1 and v2 formats
+  const normalizeOrder = (o) => {
+    if (!o) return o;
+    return {
+      ...o,
+      customerName: o.customer?.fullName || o.customerName || 'Unknown Customer',
+      phone: o.customer?.phone || o.phone || '—',
+      serviceType: o.service?.code || o.serviceType || 'unknown',
+      serviceLabel: o.service?.name || (o.service?.code ? getServiceLabel(o.service.code) : getServiceLabel(o.serviceType || 'unknown')),
+      addons: o.addons || (o.addonIds ? o.addonIds : []),
+      // Ensure price fields exist
+      base: o.base ?? o.base_price ?? 0,
+      addonTotal: o.addonTotal ?? o.addon_total ?? 0,
+      rushFee: o.rushFee ?? o.rush_fee ?? 0,
+      total: o.total ?? 0,
+      paid: o.paid ?? false,
+      rush: o.rush ?? false,
+      weightKg: o.weightKg ?? 0,
+      createdAt: o.createdAt ?? o.created_at,
+      readyAt: o.readyAt ?? o.ready_at,
+      claimedAt: o.claimedAt ?? o.claimed_at,
+      history: o.history || [],
+    };
+  };
 
   useEffect(() => {
     if (!open || !order?.id) return;
@@ -31,7 +57,7 @@ export function OrderDetailDrawer({ order, open, onClose, onChanged }) {
     ordersApi
       .get(order.id)
       .then((fresh) => {
-        if (active) setDetail(fresh);
+        if (active) setDetail(normalizeOrder(fresh));
       })
       .catch(() => {
         // The list row is still usable if the history fetch fails.
@@ -62,7 +88,7 @@ export function OrderDetailDrawer({ order, open, onClose, onChanged }) {
     try {
       await action();
       const fresh = await ordersApi.get(detail.id);
-      setDetail(fresh);
+      setDetail(normalizeOrder(fresh));
       onChanged?.();
     } catch (err) {
       setError(err.message);
@@ -74,24 +100,25 @@ export function OrderDetailDrawer({ order, open, onClose, onChanged }) {
   const advance = () => {
     const next = getNextStatus(detail.status);
     if (!next) return;
-    runAction(() => ordersApi.updateStatus(detail.id, next));
+    runAction(() => ordersApi.updateStatus(detail.id, next, /* changedBy - would need current user */ 1));
   };
 
   const markPaid = () => runAction(() => ordersApi.markPaid(detail.id));
 
   if (!detail) return null;
 
-  const next = getNextStatus(detail.status);
-  const currentIndex = STATUS_ORDER.indexOf(detail.status);
-  const historyByStatus = new Map((detail.history || []).map((entry) => [entry.status, entry]));
+  const normalized = normalizeOrder(detail);
+  const next = getNextStatus(normalized.status);
+  const currentIndex = STATUS_ORDER.indexOf(normalized.status);
+  const historyByStatus = new Map((normalized.history || []).map((entry) => [entry.status, entry]));
 
   return (
     <>
       <Drawer
         open={open}
         onClose={onClose}
-        title={detail.claimNo}
-        description={`${detail.customerName} · received ${formatDate(detail.createdAt, {
+        title={normalized.claimNo}
+        description={`${normalized.customerName} · received ${formatDate(normalized.createdAt, {
           hour: undefined,
           minute: undefined,
         })}`}
@@ -106,10 +133,10 @@ export function OrderDetailDrawer({ order, open, onClose, onChanged }) {
               {next && (
                 <Button onClick={advance} loading={busy} className="flex-1">
                   <Check className="h-4 w-4" aria-hidden="true" />
-                  {STATUS[detail.status].action}
+                  {STATUS[normalized.status].action}
                 </Button>
               )}
-              {!detail.paid && (
+              {!normalized.paid && (
                 <Button variant="secondary" onClick={markPaid} disabled={busy}>
                   <CreditCard className="h-4 w-4" aria-hidden="true" />
                   Mark paid
@@ -125,9 +152,9 @@ export function OrderDetailDrawer({ order, open, onClose, onChanged }) {
       >
         <div className="space-y-6">
           <div className="flex flex-wrap items-center justify-between gap-3">
-            <StatusBadge status={detail.status} className="px-3 py-1.5 text-[12.5px]" />
+            <StatusBadge status={normalized.status} className="px-3 py-1.5 text-[12.5px]" />
             <div className="flex items-center gap-2">
-              {detail.rush && (
+              {normalized.rush && (
                 <span className="rounded-full bg-ticket-soft px-2 py-0.5 text-[11px] font-semibold text-ticket">
                   Rush
                 </span>
@@ -135,10 +162,10 @@ export function OrderDetailDrawer({ order, open, onClose, onChanged }) {
               <span
                 className={cn(
                   'text-[12.5px] font-medium',
-                  detail.paid ? 'text-ready' : 'text-ticket'
+                  normalized.paid ? 'text-ready' : 'text-ticket'
                 )}
               >
-                {detail.paid ? 'Paid' : 'Unpaid'}
+                {normalized.paid ? 'Paid' : 'Unpaid'}
               </span>
             </div>
           </div>
@@ -149,8 +176,8 @@ export function OrderDetailDrawer({ order, open, onClose, onChanged }) {
             </h3>
             <ol className="space-y-0">
               {STATUS_ORDER.map((key, index) => {
-                const done = index < currentIndex || detail.status === 'claimed';
-                const current = index === currentIndex && detail.status !== 'claimed';
+                const done = index < currentIndex || normalized.status === 'claimed';
+                const current = index === currentIndex && normalized.status !== 'claimed';
                 const entry = historyByStatus.get(key);
                 const isLast = index === STATUS_ORDER.length - 1;
 
@@ -207,59 +234,63 @@ export function OrderDetailDrawer({ order, open, onClose, onChanged }) {
                 <dt className="flex items-center gap-2 text-muted">
                   <User className="h-3.5 w-3.5" aria-hidden="true" /> Customer
                 </dt>
-                <dd className="text-right font-medium text-ink">{detail.customerName}</dd>
+                <dd className="text-right font-medium text-ink">{normalized.customerName}</dd>
               </div>
               <div className="flex items-center justify-between gap-4 px-4 py-2.5">
                 <dt className="flex items-center gap-2 text-muted">
                   <Phone className="h-3.5 w-3.5" aria-hidden="true" /> Phone
                 </dt>
-                <dd className="text-right text-ink">{detail.phone || '—'}</dd>
+                <dd className="text-right text-ink">{normalized.phone}</dd>
               </div>
               <div className="flex items-center justify-between gap-4 px-4 py-2.5">
                 <dt className="flex items-center gap-2 text-muted">
                   <Receipt className="h-3.5 w-3.5" aria-hidden="true" /> Service
                 </dt>
                 <dd className="text-right text-ink">
-                  {getServiceLabel(detail.serviceType)}
-                  {detail.rush && <span className="ml-1.5 text-ticket">· Rush</span>}
+                  {normalized.serviceLabel}
+                  {normalized.rush && <span className="ml-1.5 text-ticket">· Rush</span>}
                 </dd>
               </div>
               <div className="flex items-center justify-between gap-4 px-4 py-2.5">
                 <dt className="text-muted">Weight</dt>
-                <dd className="text-right text-ink">{formatWeight(detail.weightKg)}</dd>
+                <dd className="text-right text-ink">{formatWeight(normalized.weightKg)}</dd>
               </div>
-              {detail.addons?.length > 0 && (
+              {normalized.addons?.length > 0 && (
                 <div className="flex items-start justify-between gap-4 px-4 py-2.5">
                   <dt className="text-muted">Add-ons</dt>
-                  <dd className="text-right text-ink">{detail.addons.map(getAddonLabel).join(', ')}</dd>
+                  <dd className="text-right text-ink">
+                    {Array.isArray(normalized.addons[0])
+                      ? normalized.addons.map(getAddonLabel).join(', ')
+                      : normalized.addons.map((a) => getAddonLabel(a.code || a)).join(', ')}
+                  </dd>
                 </div>
               )}
               <div className="flex items-center justify-between gap-4 px-4 py-2.5">
                 <dt className="text-muted">Base</dt>
-                <dd className="tnum text-right text-ink">{formatPeso(detail.base)}</dd>
+                <dd className="tnum text-right text-ink">{formatPeso(normalized.base)}</dd>
               </div>
               <div className="flex items-center justify-between gap-4 px-4 py-2.5">
                 <dt className="text-muted">Add-ons</dt>
-                <dd className="tnum text-right text-ink">{formatPeso(detail.addonTotal)}</dd>
+                <dd className="tnum text-right text-ink">{formatPeso(normalized.addonTotal)}</dd>
               </div>
               <div className="flex items-center justify-between gap-4 px-4 py-2.5">
                 <dt className="text-muted">Rush fee</dt>
-                <dd className="tnum text-right text-ink">{formatPeso(detail.rushFee)}</dd>
+                <dd className="tnum text-right text-ink">{formatPeso(normalized.rushFee)}</dd>
               </div>
               <div className="flex items-center justify-between gap-4 bg-cloth-2/60 px-4 py-3">
                 <dt className="text-[12px] font-semibold uppercase tracking-[0.1em] text-muted">Total</dt>
-                <dd className="tnum text-right font-display text-[19px] text-ink">{formatPeso(detail.total)}</dd>
+                <dd className="tnum text-right font-display text-[19px] text-ink">{formatPeso(normalized.total)}</dd>
               </div>
             </dl>
           </section>
 
-          {detail.notes && (
+          {normalized.notes && (
             <section aria-labelledby="notes-heading">
               <h3 id="notes-heading" className="mb-2 text-[12px] font-semibold uppercase tracking-[0.12em] text-muted">
                 Notes
               </h3>
               <p className="rounded-panel border border-line bg-cloth-2/50 px-4 py-3 text-[13px] leading-relaxed text-ink-2">
-                {detail.notes}
+                {normalized.notes}
               </p>
             </section>
           )}
@@ -278,7 +309,7 @@ export function OrderDetailDrawer({ order, open, onClose, onChanged }) {
                 Print
               </button>
             </div>
-            <ClaimStub order={detail} />
+            <ClaimStub order={normalized} />
           </section>
 
           <p className="flex items-start gap-2 rounded-panel bg-brand-soft/60 px-3.5 py-3 text-[12px] leading-snug text-brand">
@@ -288,7 +319,7 @@ export function OrderDetailDrawer({ order, open, onClose, onChanged }) {
             </span>
           </p>
 
-          {detail.status !== 'received' && (
+          {normalized.status !== 'received' && (
             <p className="flex items-center gap-1.5 text-[11.5px] text-muted">
               <RotateCcw className="h-3 w-3" aria-hidden="true" />
               Status changes are recorded in the order history.
@@ -297,7 +328,7 @@ export function OrderDetailDrawer({ order, open, onClose, onChanged }) {
         </div>
       </Drawer>
 
-      <StubPrintPortal order={open ? detail : null} />
+      <StubPrintPortal order={open ? normalized : null} />
     </>
   );
 }

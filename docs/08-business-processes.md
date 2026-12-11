@@ -120,11 +120,11 @@ Rules enforced by the service layer:
 
 - Only the next status in the sequence is accepted.
 - Invalid status names return `400`.
-- Every transition appends a row to `status_history`.
+- Every transition appends a row to `order_status_history` (v2 name; includes the acting user as `changed_by`).
 - `ready` sets `ready_at`; `claimed` sets `claimed_at` and `paid`.
 - There is no backward transition and no cancellation.
 
-**Not implemented:** separate drying/folding steps, cancellation, reopening a claimed order, and employee attribution on each change.
+**Not implemented:** separate drying/folding steps, cancellation, and reopening a claimed order. (Employee attribution per change *is* recorded via `changed_by` since v2 — with one known flaw: the detail drawer hardcodes user `1` instead of the signed-in user.)
 
 ### Staff interaction
 

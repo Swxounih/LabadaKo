@@ -18,7 +18,7 @@ This document defines the boundary of the LabadaKo MVP. It separates the **targe
 | **Employee** | Assigned operational access: order intake, permitted status updates, authorized payments, customer lookup | Not separated; every staff route is open |
 | **Customer** | No account; public tracking by claim number | Implemented |
 
-Role permissions are not final. The matrix in [07-authentication-authorization.md](07-authentication-authorization.md) is a proposal and must be approved before implementation.
+Role permissions are seeded in the database (`OWNER` = all, `EMPLOYEE` = operational subset; see [07-authentication-authorization.md](07-authentication-authorization.md)), but enforcement has not been applied to any route yet — the matrix must still be confirmed against the business before `requirePermission` checks are wired in.
 
 ## 2.3 MVP feature boundary
 
@@ -27,10 +27,11 @@ Role permissions are not final. The matrix in [07-authentication-authorization.m
 | Area | Feature | Evidence |
 |---|---|---|
 | Orders | Create order with customer, service, weight, add-ons, rush, notes, upfront payment | `POST /api/orders`, intake drawer |
-| Pricing | Per-kg rates, 3 kg minimum, add-on prices, 25% rush fee | `backend/src/utils/pricing.js` |
+| Pricing | Per-kg rates, 3 kg minimum, add-on prices, 25% rush fee | `backend/src/utils/pricing.js` (hardcoded rates — DB catalog not yet used for computation; add-on orders currently fail) |
 | Claim stub | Unique `LS-YYYYMMDD-NNNN` number, printable stub | `ClaimStub.jsx`, `Order.js` |
 | Workflow | received → washing → ready → claimed, one step at a time | `backend/src/utils/status.js` |
-| Audit | Status history and ready/claimed timestamps | `status_history`, `Order.js` |
+| Audit | Status history and ready/claimed timestamps | `order_status_history`, `Order.js` |
+| Authentication | Login page, session cookie, route guards, bcrypt hashes | `POST /api/auth/login`, `Login.jsx`, `RequireAuth`, `requireAuth` middleware |
 | Orders UI | Search, status tabs, service/payment/rush filters, sort, pagination | `pages/Orders.jsx` |
 | Dashboard | Today’s totals, pipeline, attention items, 7-day trend, latest orders | `pages/Dashboard.jsx` |
 | Reports | Date-range sales, comparison, service mix, daily detail, unclaimed shelf, CSV, print | `pages/Reports.jsx`, `/api/reports/*` |
@@ -42,15 +43,15 @@ Role permissions are not final. The matrix in [07-authentication-authorization.m
 
 | Area | What exists | What remains |
 |---|---|---|
-| Authentication | Nothing | Login, logout, sessions/tokens, password hashing, middleware |
-| Authorization | Nothing | Role definitions, permission checks, protected routes |
-| Employee management | Nothing | CRUD, role assignment, deactivation |
-| Customer management | Name and phone stored per order | Customer records, search, update, walk-in history |
-| Service management | Hardcoded catalog endpoint | Create/edit/deactivate services and prices in the database |
-| Payments | Boolean `paid` | Amount paid, method, partial payments, payment history, receipts |
+| Authentication | Login/logout/session, bcrypt hashing, route guards | Idle-session expiry, login rate-limiting, durable session store |
+| Authorization | Roles + permission matrix seeded in DB; middleware written | **Enforce** permission checks (403) on routes; reports OWNER-only decision |
+| Employee management | `User` model CRUD + deactivation-blocks-login | Endpoints + admin UI for create/list/edit/deactivate |
+| Customer management | `customers` table + model; walk-in snapshot per order | Endpoints/UI to maintain, search, reuse customers; duplicate warnings |
+| Service management | Services/add-ons stored in DB, served by catalog endpoint | Admin endpoints/UI; make pricing computation read DB prices (currently hardcoded) |
+| Payments | Boolean `paid`; `payments` table + record logic exist but **routes not registered** | Register payment endpoints + UI, partial payments/balance, methods/references, receipts |
 | Order lifecycle | Four statuses | Decide whether drying/folding/cancelled are needed |
 | Notifications | Nothing | SMS/email pickup notices |
-| Testing | Manual checks, lint, build | Automated unit, integration, API, and E2E tests |
+| Testing | ESLint, Playwright auth-flow suite, manual checks (build dist is stale) | Backend unit/API tests, component tests, fuller E2E lifecycle coverage, CI |
 | Deployment | Local development only | Production environment, backups, monitoring |
 
 ### Explicitly excluded from the MVP
@@ -68,23 +69,23 @@ These may be revisited after the MVP is stable; see [12-future-improvements.md](
 
 ## 2.4 MVP limitations (accepted for now)
 
-1. **No security boundary.** Staff pages and write endpoints are open. Do not deploy to the public internet in this state.
+1. **Authentication without authorization enforcement.** Staff pages/endpoints require login, but any authenticated employee reaches everything (including reports); login is not rate-limited. Do not deploy to the public internet in this state.
 2. **One shared dashboard.** Owner and employee see the same screen.
-3. **Free-text customers.** Duplicate names and inconsistent phone formats are possible.
-4. **Hardcoded services and prices.** Changing a price requires a code change and restart.
-5. **Boolean payment only.** The system cannot represent a down payment or a split payment.
+3. **Walk-in-first customers.** The registry table/model exist but intake always records walk-ins on the order; duplicates and inconsistent phone formats remain possible.
+4. **DB prices ignored by computation.** Services/add-ons live in the database, but quotes/totals still use hardcoded constants — changing a DB price changes the displayed catalog, not the charged price. Add-on orders currently fail outright.
+5. **Boolean payment only (in effect).** The `payments` table/logic exist but are unrouted; the system still cannot represent a down payment or a split payment through the UI/API.
 6. **No expected completion time.** Tracking shows status and timestamps, not a promised pickup time.
 7. **Browser printing.** The claim stub uses the operating system print dialog; there is no direct PDF download or receipt printer support yet.
 8. **Manual refresh.** Creating and printing a stub does not push updates to an already-open dashboard.
-9. **No rate limiting.** Public tracking can be queried repeatedly.
-10. **No automated test suite.**
+9. **No rate limiting anywhere.** Login can be brute-forced and public tracking enumerated.
+10. **Thin automated tests.** A Playwright auth suite exists; no backend unit/API tests, no CI, and the committed production build predates v2.
 
 ## 2.5 MVP completion criteria
 
 The MVP is complete when all of the following are true:
 
-- [ ] An Owner/Admin can log in and an Employee can log in with a restricted role.
-- [ ] Unauthenticated users cannot access staff pages or write API endpoints.
+- [ ] An Owner/Admin can log in and an Employee can log in with a restricted role. *(Both roles can log in today; the “restricted” part is not enforced yet.)*
+- [x] Unauthenticated users cannot access staff pages or write API endpoints. *(Login guards + `requireAuth` 401s are in place.)*
 - [ ] Employees can be created, edited, deactivated, and assigned roles.
 - [ ] Customers can be recorded once and reused across orders.
 - [ ] Services and prices can be managed without a code deploy.
