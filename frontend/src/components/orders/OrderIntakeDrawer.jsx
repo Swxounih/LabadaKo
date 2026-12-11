@@ -85,6 +85,13 @@ export function OrderIntakeDrawer({ open, onClose, onCreated }) {
   const weight = Number(form.weightKg);
   const hasWeight = Number.isFinite(weight) && weight > 0;
 
+  // Live completeness for the submit button's greyed (aria-disabled) state
+  const customerComplete =
+    !!form.customerId || (!!form.walkinGivenName.trim() && !!form.walkinSurname.trim());
+  const phoneComplete = !form.walkinPhone.trim() || isValidPhMobile(form.walkinPhone);
+  const formComplete = customerComplete && !!form.serviceId && hasWeight && phoneComplete;
+  const canSubmit = formComplete && !!quote && !creating;
+
   useEffect(() => {
     if (!open || !hasWeight || !form.serviceId) {
       const timer = setTimeout(() => {
@@ -243,7 +250,25 @@ export function OrderIntakeDrawer({ open, onClose, onCreated }) {
     }
 
     setErrors(nextErrors);
-    if (Object.keys(nextErrors).length) return;
+    if (Object.keys(nextErrors).length) {
+      // Scroll the drawer to the first invalid field (visual order) and focus it
+      const fieldOrder = ['walkinGivenName', 'walkinSurname', 'walkinPhone', 'serviceId', 'weightKg'];
+      const firstInvalid = fieldOrder.find((field) => nextErrors[field]);
+      const fieldDomId = firstInvalid === 'walkinPhone' ? 'phone' : firstInvalid;
+      const el = fieldDomId && document.getElementById(fieldDomId);
+      el?.scrollIntoView({ behavior: 'smooth', block: 'center' });
+      el?.focus({ preventScroll: true });
+      return;
+    }
+
+    if (!quote) {
+      // Fields are valid but no price preview yet (quote in flight/failed);
+      // preserve preview-before-create by guiding back to the pricing inputs
+      const el = document.getElementById(form.serviceId ? 'weightKg' : 'serviceId');
+      el?.scrollIntoView({ behavior: 'smooth', block: 'center' });
+      el?.focus({ preventScroll: true });
+      return;
+    }
 
     // Prepare order data for v2 API
     const orderData = {
@@ -296,7 +321,14 @@ export function OrderIntakeDrawer({ open, onClose, onCreated }) {
               <Button variant="ghost" onClick={onClose} disabled={creating}>
                 Cancel
               </Button>
-              <Button type="submit" form="intake-form" loading={creating} disabled={!quote || creating}>
+              <Button
+                type="submit"
+                form="intake-form"
+                loading={creating}
+                disabled={creating}
+                aria-disabled={!canSubmit}
+                className={canSubmit ? undefined : 'cursor-not-allowed opacity-50'}
+              >
                 <Check className="h-4 w-4" aria-hidden="true" />
                 Create &amp; print stub
               </Button>
