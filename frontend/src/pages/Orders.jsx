@@ -175,6 +175,13 @@ export function Orders() {
   );
 
   const handleCreated = (order) => {
+    // Refresh the list behind the drawer so the new order appears immediately
+    // (back to page 1 when paginated, where newest-first sorting puts it first)
+    if (page > 1) {
+      updateParams({});
+    } else {
+      refetch();
+    }
     setSelected(order);
   };
 
