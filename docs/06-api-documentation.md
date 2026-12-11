@@ -232,6 +232,7 @@ Known validation behavior:
 - Unknown/inactive service or add-on id → `400` (`badRequest` from the model layer; id-count mismatch is rejected).
 - Nonexistent FK ids (customer/service/user) → `400` via the FK error mapping; duplicate generated claim number → `409`.
 - Pricing uses current DB catalog rows (rate, per-service `min_kg`, add-on price/type) snapshotted onto the order (live-verified create with add-ons → `201`).
+- Optional `initialPayment: { tenderedAmount, method, reference }` records an upfront payment **atomically in the same transaction** as the order: applied amount is `min(tendered, total)`, excess tendered is stored as `change_due`, and `paid` flips only when fully covered (partial upfront tendering is allowed and leaves a balance). Invalid method, non-positive tendered, or missing non-cash reference → `400` before anything is created. The legacy `paid: true` flag (no payment row) remains accepted for API compatibility but the UI no longer sends it.
 
 ### `GET /api/orders/stats`
 
@@ -317,7 +318,7 @@ Response: updated order with `"paid": true`. Legacy behavior: sets the boolean f
 
 Registered and live-verified (partial → overpay-reject → full flow):
 
-- `POST` body: `{ "amount": 100, "method": "cash", "reference": null, "receivedBy": 1, "notes": null }` — `amount > 0`, `method` (`cash|ewallet|bank_transfer|card|other`), and `receivedBy` required (`400` otherwise). Inserts a `payments` row in a transaction; rejects payments that would exceed the order total (`400`, rolled back); flips `orders.paid = 1` when cumulative payments reach the total. Response `201`: `{ "order": <order with history/addons/payments/paidAmount>, "payment": <payment row> }`.
+- `POST` body: `{ "amount": 100, "tenderedAmount": 150, "method": "cash", "reference": null, "notes": null }` — `amount > 0` and a valid `method` (`cash|ewallet|bank_transfer|card|other`) are required; `reference` is required for non-cash methods. `receivedBy` is taken from the **session user** (body value ignored). For cash, `tenderedAmount` (cash handed over) must be ≥ `amount`; the server computes and stores `change_due = tendered − amount` (non-cash is exact: tendered = amount, change 0). Amounts are pre-checked against the remaining balance and the insert runs in a transaction that rolls back on overpayment (`400`). Flips `orders.paid = 1` when cumulative payments reach the total. Response `201`: `{ "order": <order with history/addons/payments/paidAmount>, "payment": <payment row incl. tenderedAmount/changeDue> }`.
 - `GET` response: payment rows for the order with `receivedBy` resolved to a user object. The order detail payload (`GET /api/orders/:id`) also embeds `payments` and the summed `paidAmount`, which the drawer uses for balance display.
 
 ## 6.7 Public tracking

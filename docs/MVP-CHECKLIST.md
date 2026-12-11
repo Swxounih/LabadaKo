@@ -48,10 +48,10 @@
 - [X] Set `ready_at` when an order becomes ready
 - [X] Set `claimed_at` when an order is claimed
 - [X] Set `paid = 1` automatically when claimed
-- [X] Mark an order fully paid at intake (flag on create)
+- [X] Mark an order fully paid at intake (upfront tendered amount recorded atomically as a payment row on create, with change computed server-side)
 - [X] Mark an order fully paid later — now via `POST /api/orders/:id/payments` (drawer defaults to remaining balance); legacy `PATCH /:id/pay` retained
 - [X] Show a four-step progress timeline with timestamps in the detail drawer
-- [X] Record the amount actually paid — `payments` rows via the registered payments endpoint (live-verified partial + full)
+- [X] Record the amount actually paid — `payments` rows via the registered payments endpoint, incl. tendered amount + server-computed change (live-verified partial + full)
 - [X] Support partial payments and show a remaining balance — drawer shows Paid amount/Balance and accepts entered amounts; server rejects overpayment (`400`, transaction rollback verified live)
 - [X] Record a payment method and reference, with payment history — method select (cash/ewallet/bank_transfer/card/other), optional reference, history rendered in the drawer (note: reference is staff-entered, not system-generated)
 - [ ] Produce a payment receipt and support refunds — **PLANNED (FR-076)**
