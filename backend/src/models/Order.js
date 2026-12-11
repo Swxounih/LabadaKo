@@ -381,12 +381,16 @@ async function listOrders({
     counts.all += value;
   }
 
+  // All view (no status filter) + default newest sort: open rush orders
+  // float to the top. Claimed rush orders keep chronological position, and
+  // explicit sorts / status tabs keep their pure meanings.
+  const rushFirst = !status ? "(o.rush = 1 AND o.status <> 'claimed') DESC, " : '';
   const sortSql = {
-    newest: 'o.id DESC',
+    newest: `${rushFirst}o.id DESC`,
     oldest: 'o.id ASC',
     total: 'o.total DESC, o.id DESC',
     waiting: 'COALESCE(o.ready_at, o.created_at) ASC, o.id ASC',
-  }[sort] || 'o.id DESC';
+  }[sort] || `${rushFirst}o.id DESC`;
 
   const rows = await query(
     `SELECT ${ORDER_COLUMNS} FROM orders o
