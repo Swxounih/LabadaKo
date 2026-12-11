@@ -252,6 +252,12 @@ function createXenditPaymentService(deps = {}) {
       if (!attempt.providerPaymentRequestId) {
         throw badRequest('This attempt has no Xendit payment request to simulate yet');
       }
+      // Xendit's simulate endpoint only supports VA/OTC/QR payment requests.
+      // GCash/Maya (redirect channels) are approved via their redirect URL
+      // (the Xendit mock connector in test mode), then settled by webhook/poll.
+      if (attempt.channelCode !== 'QRPH') {
+        throw badRequest('Simulate is only supported for QRPh payment requests in test mode. For GCash/Maya, open the payment redirect to approve in the simulator.');
+      }
       await xendit.simulatePaymentRequest(attempt.providerPaymentRequestId, attempt.amount);
       const current = await reconcile(attempt);
       // Simulation settles asynchronously on Xendit's side; if the immediate

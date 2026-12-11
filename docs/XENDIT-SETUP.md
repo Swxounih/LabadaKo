@@ -90,7 +90,9 @@ phone landing page.
 No dashboard webhook needed. In the QR modal click **“Simulate payment (test)”** —
 the backend calls Xendit's test-only simulate endpoint (impossible with a live key)
 and reconciles the status by polling. Works on plain localhost with internet access
-for the API call only.
+for the API call only. Note: Xendit's simulate endpoint supports QRPh/VA/OTC only;
+for GCash/Maya in test mode, open/scan the redirect URL instead (it lands on
+Xendit's mock-connector simulator) and approve there — polling then settles it.
 
 ### Demo path C — deployed demo (recommended final)
 Deploy the backend at a public HTTPS URL (single instance — sessions are in-memory),

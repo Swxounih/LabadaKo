@@ -259,7 +259,7 @@ export function PaymentQrModal({ attempt, claimNo, onClose, onPaid, onSwitchChan
                 <RefreshCw className="h-4 w-4" aria-hidden="true" />
                 Check status
               </Button>
-              {current?.testMode && (
+              {current?.testMode && channelInput === 'QRPH' && (
                 <Button variant="quiet" onClick={handleSimulate} loading={busyAction === 'simulate'}>
                   Simulate payment (test)
                 </Button>

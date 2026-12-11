@@ -62,6 +62,12 @@ function buildPaymentRequestBody({
   if (channelCode === 'GCASH' || channelCode === 'PAYMAYA') {
     if (successReturnUrl) channelProperties.success_return_url = successReturnUrl;
     if (failureReturnUrl) channelProperties.failure_return_url = failureReturnUrl;
+    // PAYMAYA requires cancel_return_url (verified against the live test API);
+    // GCash does not, but sending the failure URL as cancel is harmless there
+    // only if provided explicitly by the caller.
+    if (channelCode === 'PAYMAYA' && failureReturnUrl) {
+      channelProperties.cancel_return_url = failureReturnUrl;
+    }
   }
 
   const body = {

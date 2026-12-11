@@ -45,6 +45,18 @@ describe('xenditClient helpers', () => {
     assert.equal(body.metadata.order_id, '1');
   });
 
+  it('includes cancel_return_url for PAYMAYA (required by Xendit)', () => {
+    const body = buildPaymentRequestBody({
+      referenceId: 'r2',
+      amount: 120,
+      channelCode: 'PAYMAYA',
+      successReturnUrl: 'https://example.com/ok',
+      failureReturnUrl: 'https://example.com/fail',
+    });
+    assert.equal(body.channel_code, 'PAYMAYA');
+    assert.equal(body.channel_properties.cancel_return_url, 'https://example.com/fail');
+  });
+
   it('omits return URLs for QRPh (in-app present-to-customer flow)', () => {
     const body = buildPaymentRequestBody({
       referenceId: 'r1',
@@ -347,6 +359,15 @@ describe('xenditPaymentService', () => {
     assert.equal(status.providerPaymentId, 'py-polled-1');
     assert.equal(state.clientGetCalls >= 1, true);
     assert.equal(state.publishCalls.length, 1);
+  });
+
+  it('simulate is rejected for redirect channels (GCash/Maya use the redirect simulator)', async () => {
+    const { service } = makeService();
+    const attempt = await service.createPaymentRequest({ orderId: 42, channel: 'GCASH', initiatedBy: 7 });
+    await assert.rejects(
+      () => service.simulatePayment({ orderId: 42, attemptId: attempt.id }),
+      /only supported for QRPh/
+    );
   });
 
   it('simulate is rejected when not in test mode', async () => {
