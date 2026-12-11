@@ -316,7 +316,7 @@ Request:
 { "error": "Cannot change status from received to ready" }
 ```
 
-Response: updated order with history. Claiming is **pay-before-release**: transitioning to `claimed` requires recorded payments covering the total (or a legacy `paid` flag from before payment recording) — otherwise `400 "Record the full payment before claiming this order"`. A successful claim sets `claimed_at` only; `paid` derives from payments.
+Response: updated order with history. Claiming is **pay-before-release**: transitioning to `claimed` requires recorded payments covering the total (or a legacy `paid` flag from before payment recording) — otherwise `400 "Collect the full payment before claiming this order"`. A successful claim sets `claimed_at` only; `paid` derives from payments.
 
 ### `PATCH /api/orders/:id/pay`
 
