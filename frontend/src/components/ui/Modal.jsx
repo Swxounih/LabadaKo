@@ -1,7 +1,7 @@
 import { useEffect, useRef } from 'react';
 import { createPortal } from 'react-dom';
 import { X } from 'lucide-react';
-import { cn } from '../../utils';
+import { cn, lockScroll, unlockScroll } from '../../utils';
 
 /**
  * Modal — centred dialog for short decisions (claim stub, confirmations).
@@ -19,17 +19,21 @@ function Modal({
 }) {
   const modalRef = useRef(null);
   const previousActiveElement = useRef(null);
+  const onCloseRef = useRef(onClose);
+  useEffect(() => {
+    onCloseRef.current = onClose;
+  });
 
   useEffect(() => {
     if (!isOpen) return;
 
     previousActiveElement.current = document.activeElement;
-    document.body.style.overflow = 'hidden';
+    lockScroll();
 
     const focusTimer = setTimeout(() => modalRef.current?.focus(), 0);
 
     const handleKeyDown = (e) => {
-      if (e.key === 'Escape' && closeOnEscape) onClose();
+      if (e.key === 'Escape' && closeOnEscape) onCloseRef.current?.();
 
       if (e.key === 'Tab') {
         const focusable = modalRef.current?.querySelectorAll(
@@ -53,11 +57,11 @@ function Modal({
 
     return () => {
       clearTimeout(focusTimer);
-      document.body.style.overflow = '';
+      unlockScroll();
       document.removeEventListener('keydown', handleKeyDown);
       previousActiveElement.current?.focus?.();
     };
-  }, [isOpen, onClose, closeOnEscape]);
+  }, [isOpen, closeOnEscape]);
 
   if (!isOpen) return null;
 

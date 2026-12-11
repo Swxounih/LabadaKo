@@ -279,7 +279,9 @@ async function findByClaimNo(claimNo) {
 /**
  * Build reusable WHERE clauses for order filters (excludes status)
  */
-function buildFilterClauses({ q, serviceId, customerId, paid, rush, userId } = {}) {
+const DATE_RE = /^\d{4}-\d{2}-\d{2}$/;
+
+function buildFilterClauses({ q, serviceId, customerId, paid, rush, userId, from, to } = {}) {
   const clauses = [];
   const params = [];
 
@@ -336,6 +338,21 @@ function buildFilterClauses({ q, serviceId, customerId, paid, rush, userId } = {
     params.push(userId);
   }
 
+  // Inclusive shop-date range on creation date (YYYY-MM-DD), same
+  // DATE(created_at) convention as findBetween / reports ranges.
+  const validFrom = typeof from === 'string' && DATE_RE.test(from) ? from : null;
+  const validTo = typeof to === 'string' && DATE_RE.test(to) ? to : null;
+  if (validFrom && validTo) {
+    clauses.push('DATE(o.created_at) BETWEEN ? AND ?');
+    params.push(validFrom, validTo);
+  } else if (validFrom) {
+    clauses.push('DATE(o.created_at) >= ?');
+    params.push(validFrom);
+  } else if (validTo) {
+    clauses.push('DATE(o.created_at) <= ?');
+    params.push(validTo);
+  }
+
   return {
     sql: clauses.length ? ` AND ${clauses.join(' AND ')}` : '',
     params,
@@ -346,15 +363,19 @@ function buildFilterClauses({ q, serviceId, customerId, paid, rush, userId } = {
  * List orders with filters, pagination, and status counts
  */
 async function listOrders({
-  status, q, serviceId, customerId, paid, rush, userId,
+  status, q, serviceId, customerId, paid, rush, userId, from, to,
   sort = 'newest', page = 1, limit = 50
 } = {}) {
-  const base = buildFilterClauses({ q, serviceId, customerId, paid, rush, userId });
+  const base = buildFilterClauses({ q, serviceId, customerId, paid, rush, userId, from, to });
 
   let where = `WHERE 1=1${base.sql}`;
   const params = [...base.params];
 
-  if (status) {
+  // 'active' is a pseudo-status for the shop-floor default view: every
+  // order not yet claimed. 'all' (or absent) means no status filter.
+  if (status === 'active') {
+    where += ` AND o.status IN ('received', 'washing', 'ready')`;
+  } else if (status && status !== 'all') {
     where += ' AND o.status = ?';
     params.push(status);
   }
@@ -374,21 +395,28 @@ async function listOrders({
     base.params
   );
 
-  const counts = { all: 0, received: 0, washing: 0, ready: 0, claimed: 0 };
+  const counts = { all: 0, active: 0, received: 0, washing: 0, ready: 0, claimed: 0 };
   for (const row of countRows) {
     const value = Number(row.count);
     counts[row.status] = value;
     counts.all += value;
+    if (row.status !== 'claimed') counts.active += value;
   }
 
-  // All view (no status filter) + default newest sort: open rush orders
-  // float to the top. Claimed rush orders keep chronological position, and
-  // explicit sorts / status tabs keep their pure meanings.
-  const rushFirst = !status ? "(o.rush = 1 AND o.status <> 'claimed') DESC, " : '';
+  // All view (no status filter) + newest sort: open rush orders float to
+  // the top. Claimed rush orders keep chronological position, and explicit
+  // sorts / status tabs keep their pure meanings.
+  const rushFirst = !status || status === 'all' ? "(o.rush = 1 AND o.status <> 'claimed') DESC, " : '';
+  // Priority (shop-floor default): ready-for-pickup longest-waiting first,
+  // then other open rush orders, then the rest oldest-first (FIFO).
+  const prioritySql =
+    "CASE WHEN o.status = 'ready' THEN 0 " +
+    "WHEN o.rush = 1 AND o.status <> 'claimed' THEN 1 ELSE 2 END, " +
+    'COALESCE(o.ready_at, o.created_at) ASC, o.id ASC';
   const sortSql = {
+    priority: prioritySql,
     newest: `${rushFirst}o.id DESC`,
     oldest: 'o.id ASC',
-    total: 'o.total DESC, o.id DESC',
     waiting: 'COALESCE(o.ready_at, o.created_at) ASC, o.id ASC',
   }[sort] || `${rushFirst}o.id DESC`;
 

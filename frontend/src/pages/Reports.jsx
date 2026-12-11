@@ -645,7 +645,7 @@ export function Reports() {
                     className: 'no-print',
                     render: (_, row) => (
                       <Link
-                        to={`/orders?q=${encodeURIComponent(row.claimNo)}`}
+                        to={`/orders?q=${encodeURIComponent(row.claimNo)}&status=all`}
                         className="inline-flex items-center gap-1 text-[12px] font-medium text-brand hover:underline"
                       >
                         Open

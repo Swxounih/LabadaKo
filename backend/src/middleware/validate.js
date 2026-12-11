@@ -93,11 +93,12 @@ function validateClaimNo(paramName = 'claimNo') {
  * Middleware: Validate query parameters for order listing
  */
 function validateOrderFilters(req, res, next) {
-  const { status, service, serviceId, paid, rush, sort, page, limit } = req.query;
+  const { status, service, serviceId, paid, rush, sort, page, limit, from, to } = req.query;
 
-  // Validate status if provided
+  // Validate status if provided. 'active' (all unclaimed statuses) and
+  // 'all' (no status filter) are list scopes handled by the order model.
   if (status) {
-    const validStatuses = ['received', 'washing', 'ready', 'claimed'];
+    const validStatuses = ['received', 'washing', 'ready', 'claimed', 'active', 'all'];
     if (!validStatuses.includes(status)) {
       return next(badRequest(`Invalid status. Must be one of: ${validStatuses.join(', ')}`));
     }
@@ -122,8 +123,19 @@ function validateOrderFilters(req, res, next) {
     return next(badRequest('rush must be a boolean value'));
   }
 
-  if (sort !== undefined && !['newest', 'oldest', 'total', 'waiting'].includes(sort)) {
-    return next(badRequest('sort must be newest, oldest, total or waiting'));
+  // 'total' stays accepted for legacy links; the model now falls back to
+  // newest for it (the highest-total sort was retired in favour of Reports).
+  if (sort !== undefined && !['priority', 'newest', 'oldest', 'waiting', 'total'].includes(sort)) {
+    return next(badRequest('sort must be priority, newest, oldest or waiting'));
+  }
+
+  // Optional inclusive creation-date range (YYYY-MM-DD)
+  const datePattern = /^\d{4}-\d{2}-\d{2}$/;
+  if (from !== undefined && !datePattern.test(from)) {
+    return next(badRequest('from must be a date in YYYY-MM-DD format'));
+  }
+  if (to !== undefined && !datePattern.test(to)) {
+    return next(badRequest('to must be a date in YYYY-MM-DD format'));
   }
 
   // Validate pagination

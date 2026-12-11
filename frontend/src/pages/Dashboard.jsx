@@ -182,7 +182,7 @@ export function Dashboard() {
             <h2 id="pipeline-heading" className="font-display text-[18px] text-ink">
               Where the laundry is
             </h2>
-            <Link to="/orders" className="inline-flex items-center gap-1 text-[12.5px] font-medium text-brand hover:underline">
+            <Link to="/orders?status=all" className="inline-flex items-center gap-1 text-[12.5px] font-medium text-brand hover:underline">
               All orders
               <ArrowRight className="h-3.5 w-3.5" aria-hidden="true" />
             </Link>
@@ -341,7 +341,7 @@ export function Dashboard() {
               latest.orders.map((order) => (
                 <li key={order.id}>
                   <Link
-                    to={`/orders?q=${encodeURIComponent(order.claimNo)}`}
+                    to={`/orders?q=${encodeURIComponent(order.claimNo)}&status=all`}
                     className="flex items-center justify-between gap-3 py-2.5"
                   >
                     <span className="min-w-0">

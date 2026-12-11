@@ -47,7 +47,9 @@ export function Topbar({ onOpenNav, user, onLogout }) {
   const handleSubmit = (event) => {
     event.preventDefault();
     const query = term.trim();
-    navigate(query ? `/orders?q=${encodeURIComponent(query)}` : '/orders');
+    // Global search spans every order (including claimed), not just the
+    // default Active shop-floor view.
+    navigate(query ? `/orders?q=${encodeURIComponent(query)}&status=all` : '/orders');
     setTerm('');
     inputRef.current?.blur();
   };

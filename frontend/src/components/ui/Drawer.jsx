@@ -1,7 +1,7 @@
 import { useEffect, useRef } from 'react';
 import { createPortal } from 'react-dom';
 import { X } from 'lucide-react';
-import { cn } from '../../utils';
+import { cn, lockScroll, unlockScroll } from '../../utils';
 
 /**
  * Drawer — right-hand work surface for an order or a new intake.
@@ -18,18 +18,24 @@ export function Drawer({
 }) {
   const panelRef = useRef(null);
   const previousActive = useRef(null);
+  // Latest onClose in a ref so the effect below doesn't re-run (and churn
+  // the scroll lock / focus restore) whenever a parent passes a new inline
+  // callback identity on re-render.
+  const onCloseRef = useRef(onClose);
+  useEffect(() => {
+    onCloseRef.current = onClose;
+  });
 
   useEffect(() => {
     if (!open) return;
 
     previousActive.current = document.activeElement;
-    const previousOverflow = document.body.style.overflow;
-    document.body.style.overflow = 'hidden';
+    lockScroll();
 
     const focusTimer = setTimeout(() => panelRef.current?.focus(), 0);
 
     const onKeyDown = (event) => {
-      if (event.key === 'Escape') onClose();
+      if (event.key === 'Escape') onCloseRef.current?.();
       if (event.key !== 'Tab') return;
 
       const focusable = panelRef.current?.querySelectorAll(
@@ -53,11 +59,11 @@ export function Drawer({
 
     return () => {
       clearTimeout(focusTimer);
-      document.body.style.overflow = previousOverflow;
+      unlockScroll();
       document.removeEventListener('keydown', onKeyDown);
       previousActive.current?.focus?.();
     };
-  }, [open, onClose]);
+  }, [open]);
 
   if (!open) return null;
 

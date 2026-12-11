@@ -1,13 +1,13 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { useSearchParams } from 'react-router-dom';
-import { ClipboardList, Plus, ScanLine, Search, X } from 'lucide-react';
+import { ArrowUpDown, ClipboardList, Plus, ScanLine, Search, X } from 'lucide-react';
 import { catalogApi, ordersApi } from '../services/api';
 import { useApi } from '../hooks';
 import { useAuth } from '../hooks/useAuth';
 import { Button, EmptyState, PageHeader, Skeleton } from '../components/ui';
 import { OrderDetailDrawer, OrderFilters, OrderIntakeDrawer, OrderTile } from '../components/orders';
 import { ScanClaimModal } from '../components/orders/ScanClaimModal';
-import { cn, getNextStatus } from '../utils';
+import { cn, getNextStatus, rangeForPreset, shopDate } from '../utils';
 
 const FALLBACK_SERVICES = [
   { value: '1', label: 'Wash Only' },
@@ -33,15 +33,29 @@ export function Orders() {
   const [scanOpen, setScanOpen] = useState(false);
 
   const q = searchParams.get('q') || '';
-  const status = searchParams.get('status') || '';
+  // Default view is the shop floor: active (unclaimed) orders, priority
+  // sort, all dates. Absent params mean these defaults; explicit values
+  // (status=claimed, status=all, sort=newest, range=today, …) override.
+  const status = searchParams.get('status') || 'active';
   const service = searchParams.get('service') || '';
   const paid = searchParams.get('paid') || '';
   const rush = searchParams.get('rush') || '';
-  const sort = searchParams.get('sort') || 'newest';
+  const sort = searchParams.get('sort') || 'priority';
+  const range = searchParams.get('range') || 'all';
+  const customFrom = searchParams.get('from') || '';
+  const customTo = searchParams.get('to') || '';
   const page = Number(searchParams.get('page') || 1);
 
+  // Resolve the date preset to concrete YYYY-MM-DD bounds. 'all' = unbounded.
+  const today = shopDate();
+  const presetRange = range !== 'all' && range !== 'custom' ? rangeForPreset(range, today) : null;
+  const from = range === 'custom' ? customFrom : presetRange?.from || '';
+  const to = range === 'custom' ? customTo : presetRange?.to || '';
+
   const intakeOpen = searchParams.get('new') === '1';
-  const hasFilters = Boolean(q || status || service || paid || rush || sort !== 'newest');
+  const hasFilters = Boolean(
+    q || status !== 'active' || service || paid || rush || sort !== 'priority' || range !== 'all'
+  );
 
   const updateParams = useCallback(
     (changes, options = {}) => {
@@ -108,14 +122,19 @@ export function Orders() {
         serviceId: service || undefined,
         paid,
         rush,
+        from: from || undefined,
+        to: to || undefined,
         sort,
         page,
         limit: 24,
       }),
-    [q, status, service, paid, rush, sort, page]
+    [q, status, service, paid, rush, from, to, sort, page]
   );
 
-  const { data, loading, refetch } = useApi(fetchOrders, { immediate: true, deps: [fetchOrders] });
+  const { data, loading, error: loadError, refetch } = useApi(fetchOrders, {
+    immediate: true,
+    deps: [fetchOrders],
+  });
 
   const orders = data?.orders || [];
   const counts = data?.counts;
@@ -175,32 +194,72 @@ export function Orders() {
   );
 
   const handleCreated = (order) => {
-    // Refresh the list behind the drawer so the new order appears immediately
-    // (back to page 1 when paginated, where newest-first sorting puts it first)
-    if (page > 1) {
-      updateParams({});
-    } else {
-      refetch();
-    }
+    // Return to the default shop-floor view (Active / priority / all dates,
+    // page 1, no search) so the refreshed list behind the drawer includes
+    // the new order — whatever filters were applied before creating it.
+    // The detail drawer opens on the order regardless.
+    if (searchRef.current) searchRef.current.value = '';
+    setSearchParams({}, { replace: true });
     setSelected(order);
   };
 
-  const closeDetail = () => setSelected(null);
+  const closeDetail = useCallback(() => setSelected(null), []);
 
-  const openIntake = () => updateParams({ new: '1' }, { replace: true });
-  const closeIntake = () => updateParams({ new: '' }, { replace: true });
+  const openIntake = useCallback(
+    () => updateParams({ new: '1' }, { replace: true }),
+    [updateParams]
+  );
+  const closeIntake = useCallback(
+    () => updateParams({ new: '' }, { replace: true }),
+    [updateParams]
+  );
+
+  // Empty-state copy per scope: a clear shop floor, a claimed view with no
+  // history in range, and a search that only matches already-claimed orders
+  // each need different guidance.
+  const searchAllAction =
+    q && status === 'active' ? (
+      <Button onClick={() => updateParams({ status: 'all' })}>Search all orders</Button>
+    ) : null;
+  const emptyTitle = !hasFilters
+    ? 'Nothing in progress'
+    : q && status === 'active'
+      ? 'No active orders match your search'
+      : status === 'claimed'
+        ? 'No claimed orders match'
+        : 'No orders match those filters';
+  const emptyDescription = !hasFilters
+    ? 'The shop floor is clear. Take in a new bag and its ticket will appear here.'
+    : q && status === 'active'
+      ? 'It may already have been claimed. Search all orders instead.'
+      : status === 'claimed'
+        ? 'Try a different date range, or clear the filters.'
+        : 'Try a different status, date range, or clear the filters.';
+  const emptyAction = !hasFilters ? (
+    <Button onClick={openIntake}>
+      <Plus className="h-4 w-4" aria-hidden="true" />
+      New order
+    </Button>
+  ) : (
+    <>
+      {searchAllAction}
+      <Button variant="secondary" onClick={clearFilters}>
+        Clear filters
+      </Button>
+    </>
+  );
 
   return (
     <div className="space-y-6 animate-rise">
       <PageHeader
         eyebrow="Shop floor"
         title="Orders"
-        description="Every claim stub in the shop, with the next action on the ticket."
+        description="Bags still in the shop, with the next action on the ticket. Claimed orders live under their own tab."
       />
 
-      <section className="rounded-panel border border-line bg-cloth p-3 shadow-panel sm:p-4">
-        <div className="mb-3 flex flex-col gap-2 sm:flex-row sm:items-center">
-          <div className="relative min-w-0 flex-1 sm:max-w-sm">
+      <section className="rounded-panel border border-line bg-cloth p-3 shadow-panel">
+        <div className="mb-2.5 flex flex-wrap items-center gap-2">
+          <div className="relative min-w-0 basis-full sm:max-w-sm sm:flex-1">
             <Search
               className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-muted"
               aria-hidden="true"
@@ -231,15 +290,41 @@ export function Orders() {
 
           <Button variant="secondary" size="sm" onClick={() => setScanOpen(true)} className="shrink-0">
             <ScanLine className="h-4 w-4" aria-hidden="true" />
-            <span className="hidden sm:inline">Scan</span>
+            <span>Scan</span>
           </Button>
 
-          <p className="text-[12.5px] text-muted sm:ml-auto" role="status" aria-live="polite">
-            {loading
-              ? 'Loading orders…'
-              : `${pagination?.totalItems ?? 0} ${pagination?.totalItems === 1 ? 'order' : 'orders'}${
-                  hasFilters ? ' match these filters' : ' in total'
-                }`}
+          <label className="flex min-w-0 flex-1 items-center gap-1.5 sm:flex-none">
+            <ArrowUpDown className="h-4 w-4 shrink-0 text-muted" aria-hidden="true" />
+            <span className="sr-only">Sort orders</span>
+            <select
+              aria-label="Sort orders"
+              value={sort}
+              onChange={(event) => updateParams({ sort: event.target.value })}
+              className="h-9 min-w-0 flex-1 rounded-field border border-line bg-cloth px-2.5 text-[12.5px] text-ink focus:border-brand focus:outline-none focus:ring-2 focus:ring-brand/20 sm:w-auto sm:flex-none"
+            >
+              <option value="priority">Priority</option>
+              <option value="newest">Newest first</option>
+              <option value="oldest">Oldest first</option>
+              <option value="waiting">Longest waiting</option>
+            </select>
+          </label>
+
+          <p className="ml-auto text-[12px] whitespace-nowrap text-muted sm:text-[12.5px]" role="status" aria-live="polite">
+            {loading ? (
+              'Loading orders…'
+            ) : (
+              <>
+                {pagination?.totalItems ?? 0} {pagination?.totalItems === 1 ? 'order' : 'orders'}
+                {/* Suffix would crowd the Scan/Sort row on small screens */}
+                <span className="hidden sm:inline">
+                  {hasFilters
+                    ? ' match these filters'
+                    : status === 'active'
+                      ? ' active in the shop'
+                      : ' in total'}
+                </span>
+              </>
+            )}
           </p>
         </div>
 
@@ -249,11 +334,12 @@ export function Orders() {
           service={service}
           paid={paid}
           rush={rush}
-          sort={sort}
           services={services}
+          range={range}
+          from={from}
+          to={to}
           onChange={(changes) => updateParams(changes)}
           onClear={clearFilters}
-          hasFilters={hasFilters}
         />
       </section>
 
@@ -271,6 +357,18 @@ export function Orders() {
         </div>
       )}
 
+      {loadError && !loading && (
+        <div
+          className="flex flex-wrap items-center justify-between gap-3 rounded-panel border border-danger/30 bg-danger-soft px-4 py-3 text-[13px] text-danger"
+          role="alert"
+        >
+          <p>Couldn&apos;t load orders: {loadError.message}</p>
+          <Button variant="secondary" size="sm" onClick={() => refetch()}>
+            Retry
+          </Button>
+        </div>
+      )}
+
       {loading && !data ? (
         <div className="grid gap-3 sm:grid-cols-2 xl:grid-cols-3" aria-hidden="true">
           {Array.from({ length: 6 }).map((_, index) => (
@@ -284,27 +382,12 @@ export function Orders() {
             </div>
           ))}
         </div>
-      ) : orders.length === 0 ? (
+      ) : orders.length === 0 && !loadError ? (
         <EmptyState
           icon={ClipboardList}
-          title={hasFilters ? 'No orders match those filters' : 'No orders yet'}
-          description={
-            hasFilters
-              ? 'Try a different status, clear the search, or look at all orders.'
-              : 'Take the first bag of laundry and the claim stub will appear here.'
-          }
-          action={
-            hasFilters ? (
-              <Button variant="secondary" onClick={clearFilters}>
-                Clear filters
-              </Button>
-            ) : (
-              <Button onClick={openIntake}>
-                <Plus className="h-4 w-4" aria-hidden="true" />
-                New order
-              </Button>
-            )
-          }
+          title={emptyTitle}
+          description={emptyDescription}
+          action={emptyAction}
         />
       ) : (
         <div

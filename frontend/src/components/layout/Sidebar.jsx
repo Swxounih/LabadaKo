@@ -13,7 +13,7 @@ import {
   UserCog,
   X,
 } from 'lucide-react';
-import { cn } from '../../utils';
+import { cn, lockScroll, unlockScroll } from '../../utils';
 import { Logo } from '../ui';
 import { useAuth } from '../../hooks/useAuth';
 
@@ -178,24 +178,28 @@ export function Sidebar({ pinned, onTogglePin, mobileOpen, onMobileClose }) {
 
   const expanded = pinned || hovered || focused;
 
+  const onMobileCloseRef = useRef(onMobileClose);
+  useEffect(() => {
+    onMobileCloseRef.current = onMobileClose;
+  });
+
   useEffect(() => {
     if (!mobileOpen) return;
 
-    const previousOverflow = document.body.style.overflow;
-    document.body.style.overflow = 'hidden';
+    lockScroll();
     const timer = setTimeout(() => closeRef.current?.focus(), 0);
 
     const onKeyDown = (event) => {
-      if (event.key === 'Escape') onMobileClose();
+      if (event.key === 'Escape') onMobileCloseRef.current?.();
     };
     document.addEventListener('keydown', onKeyDown);
 
     return () => {
       clearTimeout(timer);
-      document.body.style.overflow = previousOverflow;
+      unlockScroll();
       document.removeEventListener('keydown', onKeyDown);
     };
-  }, [mobileOpen, onMobileClose]);
+  }, [mobileOpen]);
 
   return (
     <>

@@ -11,11 +11,13 @@ module.exports = {
   /**
    * GET /api/orders
    * List orders with optional search and status filter
-   * Query params: q (search), status, serviceId, customerId, paid, rush, userId, sort, page, limit
+   * Query params: q (search), status ('active' | 'all' | a status), serviceId,
+   * customerId, paid, rush, userId, from/to (YYYY-MM-DD, inclusive, on created_at),
+   * sort (priority | newest | oldest | waiting), page, limit
    */
   async list(req, res, next) {
     try {
-      const { status, q, serviceId, customerId, paid, rush, userId, sort, page, limit } = req.query;
+      const { status, q, serviceId, customerId, paid, rush, userId, from, to, sort, page, limit } = req.query;
       const result = await orderService.list({
         status,
         q,
@@ -24,6 +26,8 @@ module.exports = {
         paid,
         rush,
         userId: userId ? parseInt(userId, 10) : undefined,
+        from,
+        to,
         sort: sort || 'newest',
         page: page ? parseInt(page, 10) : 1,
         limit: limit ? parseInt(limit, 10) : 50,
