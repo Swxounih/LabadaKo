@@ -6,7 +6,6 @@ import {
   LayoutDashboard,
   Pin,
   PinOff,
-  Search,
   Store,
   Users,
   Settings,
@@ -32,7 +31,6 @@ const ownerNav = [
 ];
 
 const secondaryNav = [
-  { href: '/track', label: 'Track an order', icon: Search, external: true },
   { to: '/', label: 'Public site', icon: Store },
 ];
 

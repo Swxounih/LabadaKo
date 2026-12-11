@@ -103,14 +103,6 @@ export function Topbar({ onOpenNav, user, onLogout }) {
 
         <div className="ml-auto flex items-center gap-2">
           <Link
-            to="/orders"
-            className="rounded-field p-2 text-ink-2 transition-colors hover:bg-cloth-2 hover:text-ink sm:hidden"
-            aria-label="Search orders"
-          >
-            <Search className="h-5 w-5" />
-          </Link>
-
-          <Link
             to="/orders?new=1"
             className="inline-flex h-9 items-center gap-1.5 rounded-field bg-brand px-3 text-[13.5px] font-medium text-white transition-colors hover:bg-brand-hover"
           >
