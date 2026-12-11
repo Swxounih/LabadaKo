@@ -161,7 +161,7 @@ Query parameters:
 
 | Name | Values | Default | Notes |
 |---|---|---|---|
-| `q` | text | — | Matches claim number, linked-customer name/phone, or walk-in name/phone (`LIKE %q%`) |
+| `q` | text | — | Matches claim number, linked-customer given/middle/surname, or walk-in given/middle/surname (`LIKE %q%`); phone fields match on the query's digits only (phones are stored digits-only, so spaced input like `0917 000` works). Fixed 2026-12-11: the total-count query previously lacked the customers join and any `q` search returned `500` |
 | `status` | `received`, `washing`, `ready`, `claimed` | all | Exact match |
 | `serviceId` | positive integer | all | **v2.** (`service=<code>` is still accepted by the validator but **ignored** by the list — the frontend currently sends it, so its service filter no-ops) |
 | `customerId` / `userId` | positive integer | all | v2 filters, unvalidated |
