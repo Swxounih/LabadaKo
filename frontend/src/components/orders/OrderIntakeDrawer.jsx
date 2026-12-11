@@ -187,6 +187,15 @@ export function OrderIntakeDrawer({ open, onClose, onCreated }) {
     if (errors.paymentType) setErrors((prev) => ({ ...prev, paymentType: null }));
   };
 
+  // Upfront fields live in their own state (not `form`), so edits must call
+  // their real setters — setField would write into `form` and typing would
+  // appear frozen. First edit also selects Paid upfront.
+  const handleUpfrontChange = (setter, name, value) => {
+    if (form.paid !== true) selectPaymentType(true);
+    setter(value);
+    if (errors[name]) setErrors((prev) => ({ ...prev, [name]: null }));
+  };
+
   const toggleAddon = (addonId) => {
     setForm((prev) => ({
       ...prev,
@@ -714,7 +723,9 @@ export function OrderIntakeDrawer({ open, onClose, onCreated }) {
                   type="number"
                   inputMode="decimal"
                   value={upfrontTendered}
-                  onChange={(event) => setField('upfrontTendered', event.target.value)}
+                  onChange={(event) =>
+                    handleUpfrontChange(setUpfrontTendered, 'upfrontTendered', event.target.value)
+                  }
                   error={errors.upfrontTendered}
                   placeholder={quote ? formatPeso(quote.total) : '0.00'}
                   helperText="Cash handed over — change is calculated from this."
@@ -724,7 +735,9 @@ export function OrderIntakeDrawer({ open, onClose, onCreated }) {
                   label="Payment method"
                   name="upfrontMethod"
                   value={upfrontMethod}
-                  onChange={(event) => setField('upfrontMethod', event.target.value)}
+                  onChange={(event) =>
+                    handleUpfrontChange(setUpfrontMethod, 'upfrontMethod', event.target.value)
+                  }
                   options={[
                     { value: 'cash', label: 'Cash' },
                     { value: 'ewallet', label: 'E-wallet' },
@@ -738,7 +751,9 @@ export function OrderIntakeDrawer({ open, onClose, onCreated }) {
                 label={upfrontMethod === 'cash' ? 'Reference number (optional)' : 'Reference number'}
                 name="upfrontReference"
                 value={upfrontReference}
-                onChange={(event) => setField('upfrontReference', event.target.value)}
+                onChange={(event) =>
+                  handleUpfrontChange(setUpfrontReference, 'upfrontReference', event.target.value)
+                }
                 error={errors.upfrontReference}
                 placeholder="Transaction / auth code"
                 required={upfrontMethod !== 'cash'}
