@@ -2,41 +2,41 @@
 
 **Rule:** an item is checked only when the repository contains working evidence. Partial work stays unchecked with a note. Requirements are traced in [03-functional-requirements.md](03-functional-requirements.md).
 
-**Last reviewed:** 2026-12-11 (post-v2-migration audit, same day as the schema migration)
+**Last reviewed:** 2026-12-11 (v2 migration + management modules + Wave 1/2 fix waves, same day)
 
 ## Progress summary
 
 | Phase                               | Done         | Total         | Status                               |
 | ----------------------------------- | ------------ | ------------- | ------------------------------------ |
-| 1. Core order management            | 5            | 12            | Regressed under v2 — intake/pricing broken, see notes |
-| 2. Status workflow and payments     | 8            | 13            | Workflow done, payments partial (unrouted) |
-| 3. Authentication and authorization | 8            | 11            | Implemented — enforcement & rate-limit gaps remain |
-| 4. Employee management              | 2            | 6             | Model only, no endpoints/UI |
-| 5. Customer management              | 2            | 6             | Walk-in on order; registry table/model unused |
-| 6. Service and pricing management   | 6            | 7             | Stored in DB, but pricing computation still hardcoded |
-| 7. Reports and analytics            | 9            | 10            | Implemented |
-| 8. Public website and tracking      | 4            | 8             | Tracking page currently blank (layout bug) |
-| 9. Testing and quality              | 1            | 12            | ESLint + Playwright suite exists; v1 manual QA stale |
+| 1. Core order management            | 10           | 12            | Intake/pricing/filter fixed and live-verified |
+| 2. Status workflow and payments     | 12           | 13            | Payments recorded end-to-end (receipts/refunds remain) |
+| 3. Authentication and authorization | 9            | 11            | Owner routes enforced; idle expiry & rate-limiting missing |
+| 4. Employee management              | 5            | 6             | CRUD + deactivation work; contact fields don't exist |
+| 5. Customer management              | 6            | 6             | Registry CRUD + intake linking + phone duplicate warning |
+| 6. Service and pricing management   | 7            | 7             | DB catalog, DB-driven pricing, admin CRUD |
+| 7. Reports and analytics            | 9            | 10            | Implemented; collections still flag-derived |
+| 8. Public website and tracking      | 5            | 8             | Tracking page fixed; shop info display missing |
+| 9. Testing and quality              | 3            | 12            | Lint + build + pricing unit tests; QA/CI/UAT pending |
 | 10. Deployment and operations       | 4            | 10            | Local only |
-| 11. Documentation                   | 7            | 7             | Updated for the v2 migration (this audit) |
-| **Total**                           | **56**       | **102**       | **55% of the full MVP target**       |
+| 11. Documentation                   | 7            | 7             | Updated for management modules + fix waves |
+| **Total**                           | **77**       | **102**       | **75% of the full MVP target**       |
 
-**Reading this correctly:** the headline total is unchanged, but its composition churned. Authentication and the normalized 13-table schema landed (+12-ish items across Phases 3–6), while v1 capabilities regressed or went unverified under v2 (order intake with add-ons returns `400`, service filter is a no-op, `/track` renders blank, production build and manual QA pre-date the migration). Trust the per-phase notes over the percentage. The *operational core* is still not safely deployable until the Phase 1/2/8 regressions are fixed and re-verified live.
+**Reading this correctly:** the v2 regressions found in the morning audit (add-on pricing `400`s, blank `/track`, broken service filter, unreachable payments) are fixed and were verified live the same day, including DB-driven pricing, owner-route `403`s, and partial→full payment recording with overpay rejection. What remains is concentrated in hardening (session expiry, rate limits, reports-by-payment-date), receipts/refunds, public-site shop info, automated test breadth/CI, and production operations.
 
 ---
 
 ## Phase 1 — Core order management
 
-- [ ] Create an order with customer name and optional phone — **PARTIAL (v2 regressed):** v2 payload (`customerId`/`walkin_*`, `serviceId`, `userId`, `addonIds`) is wired in `OrderIntakeDrawer.jsx` + `POST /api/orders`, but add-on orders fail in pricing (see below) and persistence is only weakly verified — **re-verify live**
-- [ ] Capture service, weight, add-ons, rush flag, upfront payment, and notes — **PARTIAL:** form captures all fields; add-on path broken, service select only recently fixed by returning catalog `id`s
-- [ ] Calculate prices on the server (rates, 3 kg minimum, add-ons, 25% rush) — **PARTIAL:** `computePrice` (`backend/src/utils/pricing.js`) still uses hardcoded rates/add-ons and rejects the DB addon objects the v2 code passes (`400 Unknown add-on: [object Object]`, live-verified 2026-12-11); DB prices are ignored (quote `wash_dry` = ₱45 hardcoded vs ₱70 in `services` table)
-- [ ] Show a live quote before saving — **PARTIAL:** `POST /api/quote` works with no add-ons, fails with add-ons in either payload style (`400`)
-- [X] Generate a unique claim number in `LS-YYYYMMDD-NNNN` format — `Order.js`, unique index `uk_claim_no`
-- [X] Render a printable claim stub — `ClaimStub.jsx` (v2-aware; browser print only; print QA is v1-era, re-verify after fixes)
-- [X] List orders with pagination — `GET /api/orders` (envelope unchanged: `orders`, `counts`, `pagination`)
-- [X] Search by claim number, customer name, or phone — backend `q` covers claim number, linked customer, and walk-in fields
-- [ ] Filter by status, service, payment, and rush; sort by newest, oldest, total, or waiting — **PARTIAL:** status/paid/rush/sort work; **service filter is broken** (frontend sends `?service=<code>`, backend list reads `serviceId` and ignores `service`; filter dropdown options are also built from the v1 map shape in `Orders.jsx`)
-- [X] Show order detail with price breakdown and status history — `GET /api/orders/:id`, `OrderDetailDrawer.jsx` (normalizes v2 `customer`/`service` objects)
+- [X] Create an order with customer name and optional phone — `POST /api/orders`, `OrderIntakeDrawer.jsx` (live-verified create with add-ons, 201)
+- [X] Capture service, weight, add-ons, rush flag, upfront payment, and notes
+- [X] Calculate prices on the server (rates, 3 kg minimum, add-ons, 25% rush) — **DB-driven** in `utils/pricing.js` (catalog rate/min-kg/add-on prices passed in; live-verified: `wash_dry` ₱70/kg from DB)
+- [X] Show a live quote before saving — `POST /api/quote` (live-verified with flat + percent add-ons and dynamically created services)
+- [X] Generate a unique claim number in `LS-YYYYMMDD-NNNN` format — `Order.js`
+- [X] Render a printable claim stub — `ClaimStub.jsx` (browser print only; print QA still v1-era)
+- [X] List orders with pagination — `GET /api/orders`
+- [X] Search by claim number, customer name, or phone
+- [X] Filter by status, service, payment, and rush; sort by newest, oldest, total, or waiting — service filter fixed end-to-end via `serviceId` (live-verified)
+- [X] Show order detail with price breakdown and status history — `GET /api/orders/:id` (now also returns `payments` + `paidAmount`)
 - [ ] Edit permitted order fields after creation — **PLANNED (FR-048)**
 - [ ] Cancel an order with a reason — **PLANNED, awaiting lifecycle decision (FR-049)**
 
@@ -44,63 +44,63 @@
 
 - [X] Support `received`, `washing`, `ready`, `claimed` — `backend/src/utils/status.js`
 - [X] Allow only the next status; reject skips and reversals
-- [X] Append an `order_status_history` row for every transition (renamed from `status_history` in v2, now with `changed_by`)
+- [X] Append an `order_status_history` row for every transition (with `changed_by`)
 - [X] Set `ready_at` when an order becomes ready
 - [X] Set `claimed_at` when an order is claimed
 - [X] Set `paid = 1` automatically when claimed
-- [ ] Mark an order fully paid at intake — **PARTIAL:** `paid` flag accepted on create; tied to the unverified create flow above
-- [X] Mark an order fully paid later — `PATCH /api/orders/:id/pay` (legacy endpoint; writes no `payments` row)
+- [X] Mark an order fully paid at intake (flag on create)
+- [X] Mark an order fully paid later — now via `POST /api/orders/:id/payments` (drawer defaults to remaining balance); legacy `PATCH /:id/pay` retained
 - [X] Show a four-step progress timeline with timestamps in the detail drawer
-- [ ] Record the amount actually paid — **PARTIAL (FR-072):** `payments` table, `Payment`/`Order.recordPayment` logic exist, but `POST /api/orders/:id/payments` is **not registered** in `orderRoutes.js`, and no UI records amounts; orders still carry only the boolean `paid` flag
-- [ ] Support partial payments and show a remaining balance — **PARTIAL (FR-073):** summing logic exists in `Order.recordPayment`, but it is unreachable (no route/UI) and no balance is displayed anywhere
-- [ ] Record a payment method and reference, with payment history — **PARTIAL (FR-074, FR-075):** schema (`method` enum, `reference`) and `getOrderPayments` exist; endpoints unregistered, reference is client-supplied, not generated
+- [X] Record the amount actually paid — `payments` rows via the registered payments endpoint (live-verified partial + full)
+- [X] Support partial payments and show a remaining balance — drawer shows Paid amount/Balance and accepts entered amounts; server rejects overpayment (`400`, transaction rollback verified live)
+- [X] Record a payment method and reference, with payment history — method select (cash/ewallet/bank_transfer/card/other), optional reference, history rendered in the drawer (note: reference is staff-entered, not system-generated)
 - [ ] Produce a payment receipt and support refunds — **PLANNED (FR-076)**
 
-> Note: order creation now writes the order, `order_addons`, and initial history row in one transaction. Status advances still write the order update and history row as separate statements — a mid-operation failure could leave an audit gap (NFR-009).
+> Note: order creation writes order + add-ons + initial history in one transaction. Status advances still write update + history as separate statements (NFR-009 residual).
 
 ## Phase 3 — Authentication and authorization
 
-- [X] Create a `users` table with a password hash, role, and active flag — `database/schema_v2.sql` (`users.role_id` → `roles`), seeded `OWNER`/`EMPLOYEE`
-- [X] Provide login (`POST /api/auth/login`) and a login page — `authController.js`, `frontend/src/pages/Login.jsx` (Playwright-verified)
-- [X] Provide logout that invalidates the session — `req.session.destroy()` (note: clears cookie name `connect.sid` but the session cookie is `labadako.sid`; server-side session is still destroyed)
-- [ ] Manage sessions or tokens with idle and absolute expiry — **PARTIAL (FR-005):** `express-session` cookie `maxAge` 8 hours (absolute-ish); **no idle-timeout enforcement**
-- [X] Hash passwords with Argon2id or bcrypt — bcryptjs, cost 12 (`User.js`)
-- [X] Require authentication on every staff endpoint and return `401` — `requireAuth` on orders/reports routers (live-verified: unauthenticated `GET /api/orders` → `401`); catalog/quote/track/health remain public by design
-- [X] Define `OWNER` and `EMPLOYEE` roles with a confirmed permission matrix — `roles`/`permissions`/`role_permissions` seeded in `seeds_v2.sql` (OWNER = all, EMPLOYEE = operational set)
-- [ ] Enforce permissions and return `403` — **PARTIAL (FR-008):** `requireRole`/`requirePermission` middleware exists but is applied **nowhere** (the reports OWNER check in `routes/index.js` is commented out); any authenticated user can use every staff endpoint
-- [X] Guard staff frontend routes and redirect to `/login` — `RequireAuth` in `App.jsx` (Playwright-verified redirect)
-- [ ] Rate-limit login attempts and record failures — **PLANNED:** no limiter anywhere in the backend; no failed-attempt recording
-- [X] Record which user created or changed an order — `orders.user_id`, `order_status_history.changed_by` (note: `OrderDetailDrawer` still hardcodes `changedBy = 1`; tile/intake pass the real user)
+- [X] Create a `users` table with a password hash, role, and active flag — `database/schema_v2.sql`
+- [X] Provide login (`POST /api/auth/login`) and a login page — Playwright-verified
+- [X] Provide logout that invalidates the session (cookie-name bug in `clearCookie` remains, session itself is destroyed)
+- [ ] Manage sessions or tokens with idle and absolute expiry — **PARTIAL (FR-005):** 8-hour cookie `maxAge`; no idle timeout; in-memory store
+- [X] Hash passwords with bcrypt (bcryptjs, cost 12)
+- [X] Require authentication on every staff endpoint and return `401`
+- [X] Define `OWNER` and `EMPLOYEE` roles with a confirmed permission matrix — seeded in `seeds_v2.sql`
+- [X] Enforce permissions and return `403` — **for OWNER-only routes:** `/api/employees` and `/api/settings` now sit behind `requireRole('OWNER')` (live-verified staff `403` vs owner `200`), mirrored by the frontend `RequireOwner` guard. Reports remain all-staff pending the business decision; services management remains all-authenticated by design choice
+- [X] Guard staff frontend routes and redirect to `/login`
+- [ ] Rate-limit login attempts and record failures — **PLANNED:** still no limiter or failure recording anywhere
+- [X] Record which user created or changed an order — `orders.user_id`, `changed_by` (drawer hardcoded `1` fallback removed; signed-in user required)
 
-> **Remaining gaps:** permission enforcement (403), idle-session expiry, and login rate-limiting. Authentication itself is no longer the deployment blocker — the Phase 1/2/8 regressions are. See [07-authentication-authorization.md](07-authentication-authorization.md).
+> **Remaining gaps:** idle-session expiry, login rate-limiting/recording, reports role decision, durable session store. See [07-authentication-authorization.md](07-authentication-authorization.md).
 
 ## Phase 4 — Employee management
 
-- [ ] Create an employee account (Owner/Admin) — **PARTIAL (FR-010):** `User.createUser` model exists; no endpoint or UI
-- [ ] List and search employee accounts — **PARTIAL (FR-011):** `User.listUsers` model exists; no endpoint or UI
-- [ ] Edit an employee’s name, contact details, and role — **PARTIAL (FR-012):** `User.updateUser` model exists; no endpoint or UI
-- [ ] Deactivate and reactivate an account — **PARTIAL (FR-013):** `active` flag handled by `updateUser`; no endpoint or UI to toggle it
-- [X] Block deactivated employees from logging in — login, `/auth/me`, and `requireAuth` all reject inactive users
-- [X] Keep historical orders attributed to deactivated employees — deactivation is a flag, not a delete; `orders.user_id` (FK `ON DELETE RESTRICT`) is retained
+- [X] Create an employee account (Owner/Admin) — endpoint + page; backend now OWNER-enforced
+- [X] List and search employee accounts
+- [ ] Edit an employee’s name, contact details, and role — **PARTIAL (FR-012):** name/role/active editable (incl. password-change endpoint); users have no email/phone contact fields to edit, and there is no change-password UI
+- [X] Deactivate and reactivate an account — `active` toggle in the employee edit form
+- [X] Block deactivated employees from logging in
+- [X] Keep historical orders attributed to deactivated employees
 
 ## Phase 5 — Customer management
 
-- [X] Store a customer name and optional phone on each order — v2: linked `customers` row **or** `walkin_*` snapshot fields on `orders` (`customer_name`/`phone` columns are gone)
-- [X] Support walk-in customers with no account — `walkin_given_name`/`middle_name`/`surname`/`phone` on the order, parsed in the intake drawer
-- [ ] Maintain a reusable `customers` record separate from orders — **PARTIAL (FR-021):** table + full `Customer` model (`search`, `createCustomer`, `updateCustomer`, `findOrCreate`) exist but are unused — no routes, and intake always sends `customerId: null`
-- [ ] Search customers by name or phone — **PARTIAL (FR-022):** `Customer.search` model exists, no endpoint/UI (order-list search does match linked customers)
-- [ ] Update customer contact details — **PARTIAL (FR-023):** `Customer.updateCustomer` model exists, no endpoint/UI
-- [ ] Warn staff about a likely duplicate customer — **PLANNED (FR-025):** no duplicate detection anywhere in the UI flow
+- [X] Store a customer name and optional phone on each order — linked customer or `walkin_*` snapshot
+- [X] Support walk-in customers with no account
+- [X] Maintain a reusable `customers` record separate from orders — CRUD page + endpoints, now linked from intake (`customerId`)
+- [X] Search customers by name or phone — customers page search + intake search + `findByPhone`
+- [X] Update customer contact details — edit form (phone/email/address/notes)
+- [X] Warn staff about a likely duplicate customer — phone-blur check in intake warns when the phone already exists, with one-click “use existing customer” (phone-based detection; name-similarity matching not implemented)
 
 ## Phase 6 — Service and pricing management
 
-- [X] Expose available services and per-kg prices — `GET /api/services` (DB-backed, includes `id`, `code`, `name`, `pricePerKg`, `minKg`)
-- [X] Expose add-ons and flat prices — same endpoint (note: DB also has a `percent`-type add-on, `rush`)
-- [X] Bill a minimum of 3 kg per load — seam: enforced by hardcoded `MIN_KG` in `computePrice`; per-service `services.min_kg` (e.g. `dry_clean` = 1) is **not** consulted
-- [X] Add a 25% rush surcharge to the base price — hardcoded `RUSH_SURCHARGE`; `business_settings` table exists but is unused
+- [X] Expose available services and per-kg prices — `GET /api/services`
+- [X] Expose add-ons and flat prices (catalog also has a percent-type add-on)
+- [X] Bill a minimum of 3 kg per load — now per-service `min_kg` from the DB (global default 3)
+- [X] Add a 25% rush surcharge to the base price
 - [X] Treat the server as the pricing authority; the client only displays quotes
-- [X] Store services and prices in the database — `services`/`addons` tables seeded from `seeds_v2.sql` and served by the catalog endpoint. **Caveat:** price *computation* still uses hardcoded constants in `utils/pricing.js`, so DB price edits currently have no effect on quotes/order totals (and DB codes like `special_detergent` are unknown to the calculator)
-- [ ] Let the Owner/Admin create and edit services and prices without a deploy — **PARTIAL (FR-034):** `Service` create/update/deactivate model functions exist; no admin endpoints or UI
+- [X] Store services and prices in the database — and computation now **reads them** (DB-driven `computePrice`, unit-tested)
+- [X] Let the Owner/Admin create and edit services and prices without a deploy — admin endpoints + Services page (tabs for services/add-ons, flat/percent types, active toggles). Note: services management is intentionally available to all authenticated staff (matches sidebar); only employees/settings are OWNER-restricted
 
 ## Phase 7 — Reports and analytics
 
@@ -110,45 +110,45 @@
 - [X] Compare a period with the preceding equal-length period — `compare=1`
 - [X] Break sales down by service
 - [X] Break sales down by day, including days with no orders
-- [X] List ready-but-unclaimed orders with days waiting — `GET /api/reports/unclaimed` (note: frontend unclaimed table/CSV still read v1 fields `customerName`/`phone`/`serviceType`, so cells render blank against v2 objects)
+- [X] List ready-but-unclaimed orders with days waiting — `GET /api/reports/unclaimed` (frontend table/CSV now read nested v2 customer/service)
 - [X] Export report data as CSV and print the report
-- [X] Summarize today, yesterday, the week, and the status pipeline on the dashboard — `GET /api/orders/stats`
-- [ ] Attribute collections by payment date — **PARTIAL:** reports still derive “collected” from the current `paid` flag, not payment timestamps (the `payments` table exists but is unreachable — see Phase 2)
+- [X] Summarize today, yesterday, the week, and the status pipeline on the dashboard — `GET /api/orders/stats` (latest-orders list now reads nested v2 fields)
+- [ ] Attribute collections by payment date — **PARTIAL:** payments are now recorded with timestamps, but reports/stats still derive “collected” from the `paid` flag on the order's creation date
 
 ## Phase 8 — Public website and tracking
 
-- [X] Describe the shop and list services with prices — `pages/Landing.jsx` (note: prices are **hardcoded** in the page — e.g. wash-dry-fold ₱60 — and have diverged from DB prices, ₱90)
+- [X] Describe the shop and list services with prices — `pages/Landing.jsx` (note: prices still hardcoded in the page and diverge from DB)
 - [X] Look up an order by claim number without logging in — `GET /api/track/:claimNo`
-- [X] Return only safe fields (first name, service label, weight, total, paid, status, timestamps, history) — note: v2 history entries now carry staff `changedBy {id, username}` to the public, which should be stripped (see FR-092)
+- [X] Return only safe fields (first name, service label, weight, total, paid, status, timestamps, history) — staff `changedBy` now stripped from public history (live-verified)
 - [X] Reject malformed claim numbers with `400` and unknown claims with `404`
-- [ ] Show a four-step progress indicator with status messages — **PARTIAL:** `pages/Tracking.jsx` is unchanged and correct, but currently renders blank because the shared `PublicLayout` was converted to `<Outlet />` routing while `Tracking` still uses it as a children-wrapper
+- [X] Show a four-step progress indicator with status messages — `pages/Tracking.jsx` blank-page bug fixed (removed the redundant shared-layout wrapper; App-level outlet layout renders it)
 - [ ] Show an expected completion date — **PLANNED (FR-096)**
 - [ ] Rate-limit the tracking endpoint — **PLANNED (FR-097)**
-- [ ] Display the shop’s address, hours, and contact details — **PARTIAL (FR-103):** `business_settings` schema has address/phone/hours columns, but the frontend never reads or displays them
+- [ ] Display the shop’s address, hours, and contact details — **PARTIAL (FR-103):** data is maintainable in Settings and served by `GET /api/settings`, but the public site does not display it yet (also: settings *hours* now persist correctly after the flattening fix)
 
 ## Phase 9 — Testing and quality
 
-- [X] ESLint runs on the frontend — **0 errors, 1 pre-existing `react-hooks/exhaustive-deps` warning in `hooks/useApi.js`** (re-run during this audit)
-- [ ] Production build succeeds — **STALE:** `frontend/dist` predates the v2 migration (built 13:39, migration landed ~16:00–17:47 same day); rebuild and re-verify
-- [ ] Manual API smoke checks for orders, status, payment, reports, and tracking — **STALE (v1-era):** spot probes during this audit found v2 regressions (quote add-ons `400`); full re-run needed after fixes
-- [ ] Manual responsive QA at 1440, 1024, and 390 px in light and dark schemes — **STALE (v1-era):** re-run after the layout fixes
-- [ ] Manual print QA for the claim stub (148 × 105 mm) and the A4 report — **STALE (v1-era):** re-run after intake fixes
-- [ ] Unit tests for pricing, change, status transitions, and dates — **PLANNED:** no unit test files exist
+- [X] ESLint runs on the frontend — **0 errors, 1 pre-existing warning** (`hooks/useApi.js`); the Settings warning was fixed
+- [X] Production build succeeds — rebuilt and verified 2026-12-11 (2267 modules; previous stale `dist` replaced)
+- [X] Manual API smoke checks for orders, status, payment, reports, and tracking — re-run live during the fix waves (quote pricing, owner 403s, settings round-trip, partial/overpay/full payments, service filter, tracking payload, customer endpoints)
+- [ ] Manual responsive QA at 1440, 1024, and 390 px in light and dark schemes — **STALE (v1-era):** re-run, especially new management pages
+- [ ] Manual print QA for the claim stub (148 × 105 mm) and the A4 report — **STALE (v1-era)**
+- [ ] Unit tests for pricing, change, status transitions, and dates — **PARTIAL:** `backend/tests/pricing.test.js` (10 tests: DB-driven pricing incl. percent add-ons, per-service minimums, change) passes via `npm test` (`node --test`); status-machine and date helpers still untested
 - [ ] API integration tests against a test database — **PLANNED**
-- [ ] Component tests for forms, filters, and drawers — **PLANNED:** no component-test setup (only Playwright)
-- [ ] End-to-end test of intake → ready → claimed → tracking — **PARTIAL:** Playwright suite `frontend/tests/auth-flow.spec.js` (6 tests: login page, owner/staff login, unauthenticated redirect, logout, create-order attempt) last ran **passed** at 17:47 on 2026-12-11 — but it does not cover status progression or tracking, and the create-order assertions are weak (page heading is visible behind the drawer even if submit fails); `tests/debug.spec.js` is a diagnostic, not a test
+- [ ] Component tests for forms, filters, and drawers — **PLANNED**
+- [ ] End-to-end test of intake → ready → claimed → tracking — **PARTIAL:** Playwright `auth-flow.spec.js` (login/redirect/logout/create attempt) exists and last ran passed; lifecycle-to-tracking coverage and stronger create assertions still needed; new management pages uncovered
 - [ ] CI pipeline running lint, build, and tests — **PLANNED:** no `.github/workflows` exist
 - [ ] Accessibility audit and keyboard-only pass — **PARTIAL: semantic controls and some `aria-live`, no audit (NFR-006)**
 - [ ] User acceptance testing signed off by the shop owner — **PLANNED**
 
-> Backend `npm test` is still a placeholder (`echo "No tests specified"`). The frontend has Playwright (`@playwright/test`) but no `test` script wiring beyond it. See [10-testing-documentation.md](10-testing-documentation.md).
+> See [10-testing-documentation.md](10-testing-documentation.md). Backend `npm test` now runs the node:test pricing suite; frontend has Playwright only.
 
 ## Phase 10 — Deployment and operations
 
-- [X] Scripted local setup — `npm run install:all`, documented environment file (now including `SESSION_SECRET`)
-- [X] Database init and seed scripts — `npm run db:init` now executes `database/schema_v2.sql` (13 tables); `npm run db:seed` uses `seeds_v2.sql`; `backend/scripts/migrate-v2.js` migrates an existing v1 database
+- [X] Scripted local setup — `npm run install:all`, documented environment file (incl. `SESSION_SECRET`)
+- [X] Database init and seed scripts — `npm run db:init` (`schema_v2.sql`), `db:seed` (`seeds_v2.sql`), `migrate-v2.js` for v1 DBs
 - [X] Backend environment template without secrets — `backend/.env.example`
-- [X] Production mode that serves the built SPA and hides error details — `NODE_ENV=production` (note: current `frontend/dist` is stale — rebuild before serving)
+- [X] Production mode that serves the built SPA and hides error details — `NODE_ENV=production` (dist rebuilt 2026-12-11)
 - [ ] HTTPS/TLS termination — **PLANNED**
 - [ ] Process manager with restart-on-failure — **PLANNED**
 - [ ] Automated database backups and a rehearsed restore — **PLANNED**
@@ -156,26 +156,27 @@
 - [ ] Staging environment mirroring production — **PLANNED**
 - [ ] End-to-end staging smoke test before release — **PLANNED**
 
-> See [11-deployment-guide.md](11-deployment-guide.md). Do not expose the auth-less-enforcement build publicly until Phases 1–2 regressions and permission enforcement are fixed. Housekeeping: untracked `backend/cookies.txt`, `frontend/debug-login.png`, and `frontend/test-results/` should be gitignored/removed, never committed.
+> See [11-deployment-guide.md](11-deployment-guide.md). Session/debug artifacts (`cookies*.txt`, `test-results/`, `debug-login.png`) are gitignored — keep it that way; delete local cookie jars containing session cookies. Dev-DB test rows created during verification (`TEST` service/add-on, Wave test customer/order) should be cleaned before any shared deployment.
 
 ## Phase 11 — Documentation
 
-- [X] Root `README.md` describes the stack, setup, and limitations and links to `docs/` — updated for v2 (auth present-partial, pricing mismatch, `/track` bug)
-- [X] Documentation index and status legend — `docs/README.md` (data-model/security lines updated for v2)
-- [X] Overview, MVP scope, and numbered functional/non-functional requirements — FR/NFR statuses re-audited against v2 code
-- [X] Architecture, database design, and API documentation matching the code — `04`/`05`/`06` updated: 13-table schema, session auth, v2 payloads, unrouted payments endpoints documented as such
-- [X] Authentication plan, business processes, and UI/UX design — `07` rewritten from plan to implemented-partial; `08` table name updated
-- [X] Testing plan, deployment guide, and future improvements — `10`/`11` updated (Playwright suite, `schema_v2` scripts, `SESSION_SECRET`)
+- [X] Root `README.md` describes the stack, setup, and limitations and links to `docs/` — updated for management modules + fix waves
+- [X] Documentation index and status legend — `docs/README.md`
+- [X] Overview, MVP scope, and numbered functional/non-functional requirements — statuses re-audited (payments, customers, employees, services, auth enforcement)
+- [X] Architecture, database design, and API documentation matching the code — `04`/`05`/`06` updated (routed payments, DB-driven pricing, owner enforcement, intake linking)
+- [X] Authentication plan, business processes, and UI/UX design — `07` enforcement status, `08` attribution note
+- [X] Testing plan, deployment guide, and future improvements — `10` (unit tests, lint/build state), `11` (owner enforcement, artifact hygiene)
 - [X] Status labels distinguish IMPLEMENTED, PARTIALLY IMPLEMENTED, and PLANNED throughout
 
 ---
 
 ## Next actions
 
-1. **Fix the v2 regressions:** make `computePrice` DB-driven so quote/create work with add-ons and honor DB prices; fix the `/track` layout (choose one `PublicLayout` pattern); fix the orders service filter (`serviceId` end-to-end) and the stale v1 field reads in Dashboard/Reports; replace the drawer's hardcoded `changedBy = 1` with the real user.
-2. **Wire payments for real:** register `POST`/`GET /api/orders/:id/payments` (handlers already exist), add a record-payment UI with balance display, and switch reports to payment-date attribution.
-3. **Finish Phase 3 hardening:** apply `requireRole`/`requirePermission` to staff routes (starting with reports), add idle-session expiry and login rate-limiting, strip staff `changedBy` from the public tracking payload.
-4. **Re-verify and lock in:** rebuild `frontend/dist`, re-run Playwright plus a live authenticated create → status → pay → track pass, add pricing/status unit tests, and wire lint + build + tests into CI.
-5. **Management modules:** expose the existing `User`/`Customer`/`Service` model functions through owner-only endpoints + UI (Phases 4–6 remainders).
+1. **Reports by payment date:** derive collected/receivable from `payments.created_at` sums in reportService/dashboard stats now that payments are recorded.
+2. **Harden auth:** apply the reports role decision (OWNER-only or all-staff), add idle-session expiry + login rate-limiting/failure recording, fix the logout cookie name, move sessions to a durable store.
+3. **Public site:** render shop address/hours/contact from `GET /api/settings` and drive landing prices from the catalog API instead of hardcoded values.
+4. **Testing:** status-machine/date unit tests, API integration tests, Playwright lifecycle (intake → ready → claimed → tracking) + management-page coverage with persistence assertions, CI running lint/build/unit/e2e, responsive/print re-QA, UAT sign-off.
+5. **Payments completion:** transaction receipts and refunds (FR-076); consider server-generated payment references.
+6. **Order lifecycle:** edit permitted fields (FR-048) and cancellation with reason (FR-049) decisions.
 
-*Previous “next PR” item (dashboard auto-refresh / stub PDF) remains in [12-future-improvements.md](12-future-improvements.md) §12.1, below the regression fixes above in priority.*
+*Earlier “next PR” item (dashboard auto-refresh / stub PDF) remains in [12-future-improvements.md](12-future-improvements.md) §12.1.*

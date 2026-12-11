@@ -13,7 +13,7 @@
 | Authentication | Session cookie (`labadako.sid`, HttpOnly) required for staff endpoints (orders, reports). Catalog, quote, change, tracking, health, and `/api/auth/*` are public. See [07-authentication-authorization.md](07-authentication-authorization.md). |
 | Errors | `{ "error": "message" }` with an appropriate HTTP status |
 
-**Security warning:** staff endpoints now require a session, but authorization is **not enforced** (any authenticated employee can call every staff endpoint — `requireRole`/`requirePermission` are applied nowhere), login is not rate-limited, and sessions are in-memory. Do not expose this API to the public internet until those gaps close. See [07-authentication-authorization.md](07-authentication-authorization.md).
+**Security warning:** staff endpoints require a session, and `/api/employees` + `/api/settings` additionally require the `OWNER` role (`403` otherwise, live-verified). Reports and services-management are still open to any authenticated user, login is not rate-limited, and sessions are in-memory. Do not expose this API to the public internet until those gaps close. See [07-authentication-authorization.md](07-authentication-authorization.md).
 
 ## 6.2 Common status codes
 
@@ -23,7 +23,7 @@
 | `201 Created` | Order created |
 | `400 Bad Request` | Invalid ID, claim format, filter value, date, transition, or business rule |
 | `401 Unauthorized` | Missing/invalid/expired session, bad credentials, or deactivated account (staff endpoints + `/api/auth/me`) |
-| `403 Forbidden` | Authenticated but lacking permission — defined in middleware, currently unreachable (no route applies role/permission checks) |
+| `403 Forbidden` | Authenticated but lacking permission — returned by OWNER-only routes (`/api/employees`, `/api/settings`) |
 | `404 Not Found` | Order/claim not found or unknown route |
 | `409 Conflict` | Duplicate claim number or other unique-key collision |
 | `500 Internal Server Error` | Unexpected failure; details hidden in production |
@@ -47,7 +47,8 @@ Validation failures are produced by `backend/src/middleware/validate.js`. Unexpe
 | GET | `/api/orders/:id` | Order detail with history + add-ons | Authenticated |
 | PATCH | `/api/orders/:id/status` | Advance status (requires `changedBy`) | Authenticated |
 | PATCH | `/api/orders/:id/pay` | Mark fully paid (legacy; no payment row) | Authenticated |
-| POST/GET | `/api/orders/:id/payments` | Record/list payments | **NOT REGISTERED — 404** (handlers exist; routes missing) |
+| POST/GET | `/api/orders/:id/payments` | Record/list payments | Authenticated |
+| GET/POST/PATCH | `/api/customers`, `/api/employees`, `/api/services` (admin), `/api/settings` | Management modules (see §6.9) | Authenticated; employees/settings **OWNER only (403)** |
 | GET | `/api/track/:claimNo` | Public order lookup | Public |
 | GET | `/api/reports/unclaimed` | Ready-but-unclaimed orders | Authenticated (OWNER intended, unenforced) |
 | GET | `/api/reports/daily` | Daily sales report | Authenticated (OWNER intended, unenforced) |
@@ -84,7 +85,7 @@ Returns `{ user, permissions }` for the session user; `401` when unauthenticated
 
 ### `GET /api/services`
 
-Returns the **database-backed** catalog (`services`/`addons` tables; verified live 2026-12-11). Note the prices below are the seeded DB values — they intentionally differ from the hardcoded rates still used for computation (see quote caveat):
+Returns the **database-backed** catalog (`services`/`addons` tables; verified live 2026-12-11). These DB values drive pricing (see quote below):
 
 ```json
 {
@@ -121,24 +122,20 @@ Request (service by **code**):
 }
 ```
 
-Response (no add-ons — the only currently working path):
+Response (DB-driven pricing, live-verified 2026-12-11):
 
 ```json
 {
   "billableKg": 6.5,
-  "ratePerKg": 60,
-  "base": 390,
-  "addonTotal": 0,
+  "ratePerKg": 90,
+  "base": 585,
+  "addonTotal": 20,
   "rushFee": 0,
-  "total": 390
+  "total": 605
 }
 ```
 
-Rules: billable weight is at least `3` kg; unknown service returns `400`.
-
-> **Known defects (live-verified 2026-12-11):**
-> 1. **Any add-on breaks quoting.** With addon objects → `400 {"error":"Unknown add-on: [object Object]"}`; with legacy string codes → `400` bind-parameter error. Cause: `pricingService.quote` passes addon objects into `computePrice`, which expects string keys in its hardcoded `ADDONS` map.
-> 2. **Rates ignore the DB.** `ratePerKg` comes from hardcoded `SERVICE_RATES` (e.g. `wash_dry` ₱45), not the catalog's ₱70. Quotes and order totals therefore disagree with displayed DB prices until `computePrice` is made DB-driven.
+Rules: the service is resolved by code (case-insensitive at the DB unique index), billable weight is at least the service's `min_kg`; flat add-ons add their price, `percent` add-ons add a percentage of base; unknown/inactive service or add-on → `400`. Add-ons may be sent as `{code}` objects or legacy string codes. Note: selecting both the rush flag and the percent-type `rush` add-on applies both surcharges.
 
 ### `POST /api/change`
 
@@ -204,7 +201,7 @@ Response (v2 order object — customer/service are nested; list items carry **no
 }
 ```
 
-`counts` respects `q`, `serviceId`, `customerId`, `paid`, `rush`, and `userId`, but deliberately ignores the active `status` tab so the tabs keep showing totals. Frontend components that still read flat v1 fields (`customerName`, `serviceType`) render blank — known debt in Dashboard latest-orders and the Reports unclaimed table.
+`counts` respects `q`, `serviceId`, `customerId`, `paid`, `rush`, and `userId`, but deliberately ignores the active `status` tab so the tabs keep showing totals. (Frontend consumers were migrated to the nested v2 fields in the fix waves — Dashboard latest-orders and the Reports unclaimed table read `customer.fullName`/`service.name`.)
 
 ### `POST /api/orders`
 
@@ -227,15 +224,14 @@ Request (v2):
 }
 ```
 
-Either a linked `customerId` **or** walk-in given+surname is required; `serviceId`, `userId`, and a positive `weightKg` are required by the service layer. Response `201 Created`: the full v2 order object plus `history` (initial `received` entry) and `addons` (from `order_addons`). The server computes prices (currently hardcoded rates — see §6.5 caveat) and generates the claim number; order + add-ons + initial history are written in one transaction.
+Either a linked `customerId` **or** walk-in given+surname is required; `serviceId`, `userId`, and a positive `weightKg` are required by the service layer. Response `201 Created`: the full v2 order object plus `history` (initial `received` entry) and `addons` (from `order_addons`). The server computes prices from DB catalog rows (see §6.5) and generates the claim number; order + add-ons + initial history are written in one transaction.
 
 Known validation behavior:
 
 - Missing customer (no `customerId` and incomplete walk-in name), missing `serviceId`/`userId`, or non-positive weight → `400` from the service layer.
-- Unknown/inactive service or unknown pricing add-on → plain `Error` from pricing/model code, surfaced as `500` (known gap; should be `400`).
-- **Any non-empty `addonIds` currently fails** inside `computePrice` (`400 Unknown add-on: [object Object]` via the quote path; create shares the same function).
+- Unknown/inactive service or add-on id → `400` (`badRequest` from the model layer; id-count mismatch is rejected).
 - Nonexistent FK ids (customer/service/user) → `400` via the FK error mapping; duplicate generated claim number → `409`.
-- Suspect: `Order.createOrder`/`recordPayment` take the raw `conn.execute()` result as the insert ID — re-verify persistence with a live authenticated create before trusting this endpoint.
+- Pricing uses current DB catalog rows (rate, per-service `min_kg`, add-on price/type) snapshotted onto the order (live-verified create with add-ons → `201`).
 
 ### `GET /api/orders/stats`
 
@@ -303,7 +299,7 @@ Request:
 { "status": "washing", "changedBy": 1 }
 ```
 
-`changedBy` (the acting user's id) is **required** — missing it returns `400`. The orders tile passes the real user; the detail drawer still hardcodes `1` (known debt). Only the next status is accepted (`received → washing → ready → claimed`). Skipping or reversing returns `400`, for example:
+`changedBy` (the acting user's id) is **required** — missing it returns `400`. Both the orders tile and the detail drawer pass the signed-in user's id (the drawer's former hardcoded `1` fallback was removed). Only the next status is accepted (`received → washing → ready → claimed`). Skipping or reversing returns `400`, for example:
 
 ```json
 { "error": "Cannot change status from received to ready" }
@@ -317,14 +313,12 @@ No request body required.
 
 Response: updated order with `"paid": true`. Legacy behavior: sets the boolean flag only — **writes no `payments` row**, so payment-date reporting cannot use it. There is no partial-payment representation on this endpoint.
 
-### `POST /api/orders/:id/payments` and `GET /api/orders/:id/payments` — ⚠️ NOT AVAILABLE
+### `POST /api/orders/:id/payments` and `GET /api/orders/:id/payments`
 
-The controller handlers (`recordPayment`, `getPayments`) and service/model logic exist, and the frontend `api.js` already calls these paths — but **the routes were never registered** in `backend/src/routes/orderRoutes.js`. Authenticated calls therefore fall through to `404`; unauthenticated calls get `401` first. Do not build UI against these until the routes are added (one-line fix) and the `conn.execute()` insert-ID handling in `Order.recordPayment` is verified.
+Registered and live-verified (partial → overpay-reject → full flow):
 
-Intended contract (once registered):
-
-- `POST` body: `{ "amount": 100, "method": "cash", "reference": null, "receivedBy": 1, "notes": null }` — `amount > 0`, `method`, and `receivedBy` required (`400` otherwise). Logic inserts a `payments` row in a transaction and flips `orders.paid = 1` when cumulative payments reach the order total (partial payments supported in logic; overpayment is not rejected). Response `201`: `{ "order": <order+history+addons>, "payment": <payment row> }`.
-- `GET` response: payment rows with `receivedBy` resolved to a user object.
+- `POST` body: `{ "amount": 100, "method": "cash", "reference": null, "receivedBy": 1, "notes": null }` — `amount > 0`, `method` (`cash|ewallet|bank_transfer|card|other`), and `receivedBy` required (`400` otherwise). Inserts a `payments` row in a transaction; rejects payments that would exceed the order total (`400`, rolled back); flips `orders.paid = 1` when cumulative payments reach the total. Response `201`: `{ "order": <order with history/addons/payments/paidAmount>, "payment": <payment row> }`.
+- `GET` response: payment rows for the order with `receivedBy` resolved to a user object. The order detail payload (`GET /api/orders/:id`) also embeds `payments` and the summed `paidAmount`, which the drawer uses for balance display.
 
 ## 6.7 Public tracking
 
@@ -353,7 +347,7 @@ Format: `LS-YYYYMMDD-NNNN` (case-insensitive, normalized to uppercase).
 
 Privacy: only the first word of the customer name is returned; phone, notes, and the order’s own `id` are omitted. `serviceType` is returned as a display label. Malformed format → `400`; unknown claim → `404` with `"No order found for that claim stub number"`.
 
-> Leak to fix: v2 history entries no longer carry `orderId`, but they **do** expose staff `changedBy {id, username, fullName}` to anonymous callers. Strip `changedBy` (or reduce to nothing) in `trackController` before any public deployment (FR-092).
+> Resolved: v2 history entries originally exposed staff `changedBy {id, username, fullName}` to anonymous callers; `trackController` now maps public history to `{status, changedAt}` only (live-verified). Keep it that way (FR-092).
 
 **Gaps:** no expected completion date and no rate limiting.
 
@@ -386,7 +380,7 @@ Returns an array of v2 order objects with `status = 'ready'`, each with `daysWai
 ]
 ```
 
-`minDays` is a non-negative integer; invalid values → `400`. Authenticated staff only (OWNER intended; role enforcement not yet applied). Note: the frontend unclaimed table/CSV still read v1 fields (`customerName`, `phone`, `serviceType`) and render blanks against this shape — frontend fix pending.
+`minDays` is a non-negative integer; invalid values → `400`. Authenticated staff only (OWNER intended; reports role enforcement still pending a business decision). The frontend unclaimed table/CSV read the nested v2 fields (`customer.fullName/phone`, `service.name`).
 
 ### `GET /api/reports/daily?date=YYYY-MM-DD`
 
@@ -448,22 +442,31 @@ Both dates are required, inclusive, and the range cannot exceed 366 days. `compa
 
 `byDay` includes every date in the range, including days with no orders. Dates are matched with `DATE(created_at)`; the database and Node process are expected to run in Asia/Manila (or a compatible local timezone).
 
-## 6.9 Planned endpoints (PLANNED)
+## 6.9 Management modules
 
-These do **not** exist yet. Auth endpoints from the previous revision of this table now exist (§6.4b); payments handlers exist but are unrouted (§6.6).
+All require a session. **Employees and settings are OWNER-only (`403` for EMPLOYEE)**; customers and services/add-ons management are available to any authenticated staff (by design decision matching the sidebar).
+
+| Method | Path | Purpose | Access |
+|---|---|---|---|
+| GET/POST/PATCH | `/api/customers`, `/api/customers/:id`, `/api/customers/search/phone/:phone` | List/search (+`q`, page, limit), create, update, find-by-phone (intake duplicate check) | Authenticated |
+| GET/POST/PATCH | `/api/employees`, `/api/employees/:id`, `/api/employees/:id/password` | List/search, create (username/password/names/roleId/active), update (password excluded), change password | **OWNER** |
+| GET/POST | `/api/employees/roles/list`, `/api/employees/permissions/list`, `/api/employees/roles/:roleId/permissions` | Role/permission matrix read + replace-role-permissions | **OWNER** |
+| GET/POST/PATCH | `/api/services/list`, `/api/services`, `/api/services/:id`, `/api/services/:id/deactivate` | Service CRUD (`?activeOnly=false` for management lists) | Authenticated |
+| GET/POST/PATCH | `/api/services/addons/list`, `/api/services/addons`, `/api/services/addons/:id`, `…/deactivate` | Add-on CRUD (mounted under `/services` — frontend `addonsApi` targets these paths) | Authenticated |
+| GET/PATCH | `/api/settings`, `/api/settings/hours/:day`, `/api/settings/open/:day` | Business settings singleton; PATCH accepts flat fields or nested `{hours:{monday,…}}` (flattened server-side) | **OWNER** |
+
+Note the routing subtlety: public `GET /api/services` (catalog) is registered before the protected management router, so the public catalog shape in §6.5 remains the response for that exact route; management reads use `/api/services/list`.
+
+## 6.10 Planned endpoints (PLANNED)
+
+These do **not** exist yet. Auth, payments, customers, employees, services-admin, and settings endpoints from earlier revisions now exist (§6.4b, §6.6, §6.9).
 
 | Method | Path | Purpose |
 |---|---|---|
-| GET/POST | `/api/employees` | List/create employees (model exists: `User`) |
-| PATCH | `/api/employees/:id` | Edit or deactivate an employee |
-| GET/POST | `/api/customers` | Search/create customers (model exists: `Customer`) |
-| PATCH | `/api/customers/:id` | Update customer details |
-| POST | `/api/services` (admin) | Create service (model exists: `Service`) |
-| PATCH | `/api/services/:id` | Edit/activate/deactivate a service; same for `/api/addons` |
-| GET/POST | `/api/settings` | Read/update `business_settings` (table + model exist, unused) |
-| GET | `/api/reports/...` | Additional analytics after the MVP |
+| POST | `/api/orders/:id/payments` (receipts/refunds) | Payment receipt generation and refund recording (recording itself exists, §6.6) |
+| GET | `/api/reports/...` | Additional analytics after the MVP (incl. collected-by-payment-date attribution) |
 
-## 6.10 Error examples
+## 6.11 Error examples
 
 ```json
 { "error": "Invalid status. Must be one of: received, washing, ready, claimed" }

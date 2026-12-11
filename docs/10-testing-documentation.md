@@ -2,10 +2,11 @@
 
 ## 10.1 Current state
 
-**Automated coverage is minimal and must not be overstated.** `backend/package.json` still defines `"test": "echo \"No tests specified\" && exit 0"` — there are **no backend unit or API tests**. The frontend has a Playwright suite (`frontend/tests/`, `@playwright/test`) covering the auth flow, but no unit/component runner. Quality currently rests on:
+**Automated coverage is minimal and must not be overstated.** The backend now has **pricing unit tests** (`backend/tests/pricing.test.js`, 10 tests via built-in `node --test` — `npm test` in `backend/`), but no API integration tests. The frontend has a Playwright suite (`frontend/tests/`, `@playwright/test`) covering the auth flow, but no unit/component runner. Quality currently rests on:
 
-- ESLint (`frontend`: 0 errors, 1 pre-existing `react-hooks/exhaustive-deps` warning in `hooks/useApi.js` — re-verified 2026-12-11 during the v2 audit).
-- A production build (`vite build`) — **stale**: the checked-in `frontend/dist` predates the v2 migration and must be rebuilt and re-verified.
+- ESLint (`frontend`: 0 errors, 1 pre-existing `react-hooks/exhaustive-deps` warning in `hooks/useApi.js` — re-verified 2026-12-11 after the fix waves; the Settings effect warning was fixed).
+- A production build (`vite build`) — rebuilt and verified succeeding on 2026-12-11 after the fix waves (2267 modules); rebuild again before any release, as `dist/` is gitignored build output.
+- Live API verification performed during the fix waves (documented in [MVP-CHECKLIST.md](MVP-CHECKLIST.md)): DB-priced quotes incl. percent add-ons and dynamic services, OWNER `403` vs owner `200`, settings hours round-trip, create-with-add-ons, partial payment → overpay `400` (rollback) → full payment, `paidAmount`/history on detail, `serviceId` filter, stripped tracking payload, customer create/find-by-phone/search.
 - Playwright (`frontend/tests/auth-flow.spec.js`, 6 tests: login page renders, owner/staff login, unauthenticated redirect, logout, create-order attempt). `test-results/.last-run.json` reported **passed** at 17:47 on 2026-12-11 — but treat the create-order test cautiously: it asserts the Orders heading is visible, which is true even if submit fails behind the drawer, and the full intake→ready→claimed→tracking lifecycle is **not** covered. `frontend/tests/debug.spec.js` is a diagnostic harness (dumps `#root` HTML), not a regression test.
 - Manual API smoke checks with PowerShell/curl (v1-era results are listed in §10.3; several no longer hold under v2 — e.g. quote-with-add-ons now returns `400`).
 - Manual browser QA at several viewport sizes and color schemes, and manual print checks (**v1-era; stale for v2**, re-run after fixes).
@@ -19,7 +20,7 @@ This is not sufficient for a production release. The plan below defines what to 
 | Level | Scope | Tooling | Status |
 |---|---|---|---|
 | Static analysis | Syntax, hooks rules, unused imports | ESLint | IMPLEMENTED (one warning) |
-| Unit | Pricing, change calculation, status transitions, date helpers | Vitest or node:test | PLANNED |
+| Unit | Pricing, change calculation, status transitions, date helpers | node:test | PARTIALLY IMPLEMENTED (pricing/change: 10 tests passing; status transitions & dates untested) |
 | Integration (API) | Routes + services + models against a test database | Supertest + Vitest/Jest | PLANNED |
 | Component | Forms, filters, status badges, drawers | Vitest + React Testing Library | PLANNED |
 | End-to-end | Intake → status → payment → tracking | Playwright | PARTIALLY IMPLEMENTED (auth-flow suite exists and passed 2026-12-11; lifecycle/tracking not covered, create assertion weak) |
@@ -104,7 +105,7 @@ Authentication now exists, and Playwright's `auth-flow.spec.js` covers: login pa
 
 ## 10.7 Functional test scenarios
 
-> Expected peso amounts below use the **v1 hardcoded rates**. Under v2 they must be re-based on DB catalog prices once pricing is DB-driven (seeded DB currently: `wash_only` 50, `wash_dry` 70, `wash_dry_fold` 90, `dry_clean` 150, `ironing` 40; `fabric_conditioner` 20).
+> Expected peso amounts below use the **v1 hardcoded rates** and must be re-based on DB catalog prices when these scenarios are automated (seeded DB currently: `wash_only` 50, `wash_dry` 70, `wash_dry_fold` 90, `dry_clean` 150, `ironing` 40; `fabric_conditioner` 20). Pricing itself is DB-driven as of the fix waves and unit-tested.
 
 | ID | Scenario | Expected |
 |---|---|---|
@@ -153,7 +154,7 @@ curl -s http://localhost:3000/api/quote \
   -d '{"weightKg":2,"serviceType":"wash_only","rush":false,"addons":["fabric_conditioner"]}'
 ```
 
-Expected **after the pricing fix** (DB-driven rates): `billableKg = 3`, `base` from the DB `wash_only` rate, `addonTotal` from the DB add-on price. **Current behavior (2026-12-11, known defect):** any add-on in the request fails — string codes return `400` (bind-parameter error) and addon objects return `400 Unknown add-on: [object Object]`; only add-on-free quotes succeed, at hardcoded rates.
+Expected (DB-driven pricing, live-verified 2026-12-11): `billableKg = 3`, `base` = 3 × DB `wash_only` rate (₱50) = 150, `addonTotal` = DB `fabric_conditioner` price (₱20), `total = 170`. Add-ons may be sent as string codes or `{code}` objects; unknown codes return `400`.
 
 ```bash
 curl -s "http://localhost:3000/api/track/LS-20261211-0001"
