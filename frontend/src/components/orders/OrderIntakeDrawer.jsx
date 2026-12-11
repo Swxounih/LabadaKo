@@ -36,7 +36,7 @@ const EMPTY_FORM = {
   weightKg: '',
   rush: false,
   addonIds: [],
-  paid: false,
+  paid: null, // null = payment type not chosen yet (required explicit choice)
   notes: '',
 };
 
@@ -96,8 +96,9 @@ export function OrderIntakeDrawer({ open, onClose, onCreated }) {
     !!form.customerId || (!!form.walkinGivenName.trim() && !!form.walkinSurname.trim());
   const phoneComplete = !form.walkinPhone.trim() || isValidPhMobile(form.walkinPhone);
   const upfrontTenderedNum = Number(upfrontTendered);
+  const paymentTypeComplete = form.paid !== null;
   const upfrontComplete =
-    !form.paid ||
+    form.paid !== true ||
     (Number.isFinite(upfrontTenderedNum) &&
       upfrontTenderedNum > 0 &&
       (!quote || upfrontTenderedNum >= quote.total) &&
@@ -107,7 +108,12 @@ export function OrderIntakeDrawer({ open, onClose, onCreated }) {
       ? upfrontTenderedNum - quote.total
       : null;
   const formComplete =
-    customerComplete && !!form.serviceId && hasWeight && phoneComplete && upfrontComplete;
+    customerComplete &&
+    !!form.serviceId &&
+    hasWeight &&
+    phoneComplete &&
+    paymentTypeComplete &&
+    upfrontComplete;
   const canSubmit = formComplete && !!quote && !creating;
 
   useEffect(() => {
@@ -174,6 +180,11 @@ export function OrderIntakeDrawer({ open, onClose, onCreated }) {
   const setField = (name, value) => {
     setForm((prev) => ({ ...prev, [name]: value }));
     if (errors[name]) setErrors((prev) => ({ ...prev, [name]: null }));
+  };
+
+  const selectPaymentType = (value) => {
+    setField('paid', value);
+    if (errors.paymentType) setErrors((prev) => ({ ...prev, paymentType: null }));
   };
 
   const toggleAddon = (addonId) => {
@@ -267,6 +278,11 @@ export function OrderIntakeDrawer({ open, onClose, onCreated }) {
       nextErrors.serviceId = 'Select a service.';
     }
 
+    // Payment type is an explicit required choice (no silent default)
+    if (form.paid === null) {
+      nextErrors.paymentType = 'Choose how the customer will pay: upfront or on pickup.';
+    }
+
     // Upfront payment: amount received is required and must cover the total
     // (no partial upfront payments; excess tendered becomes change)
     if (form.paid) {
@@ -283,9 +299,10 @@ export function OrderIntakeDrawer({ open, onClose, onCreated }) {
     setErrors(nextErrors);
     if (Object.keys(nextErrors).length) {
       // Scroll the drawer to the first invalid field (visual order) and focus it
-      const fieldOrder = ['walkinGivenName', 'walkinSurname', 'walkinPhone', 'serviceId', 'weightKg', 'upfrontTendered', 'upfrontReference'];
+      const fieldOrder = ['walkinGivenName', 'walkinSurname', 'walkinPhone', 'serviceId', 'weightKg', 'paymentType', 'upfrontTendered', 'upfrontReference'];
       const firstInvalid = fieldOrder.find((field) => nextErrors[field]);
-      const fieldDomId = firstInvalid === 'walkinPhone' ? 'phone' : firstInvalid;
+      const fieldDomIds = { walkinPhone: 'phone', paymentType: 'payment-type-upfront' };
+      const fieldDomId = fieldDomIds[firstInvalid] || firstInvalid;
       const el = fieldDomId && document.getElementById(fieldDomId);
       el?.scrollIntoView({ behavior: 'smooth', block: 'center' });
       el?.focus({ preventScroll: true });
@@ -592,7 +609,7 @@ export function OrderIntakeDrawer({ open, onClose, onCreated }) {
 
           {/* Options: whole-card toggles, highlighted when selected */}
           <p className="mb-2 mt-4 text-[12px] font-medium text-ink-2">Rush &amp; payment</p>
-          <div className="space-y-2" role="group" aria-label="Rush and payment options">
+          <div className="space-y-2" role="group" aria-label="Rush options">
           <button
             type="button"
             aria-pressed={form.rush}
@@ -619,13 +636,18 @@ export function OrderIntakeDrawer({ open, onClose, onCreated }) {
             </span>
             {form.rush && <Check className="h-4 w-4 shrink-0 text-brand" aria-hidden="true" />}
           </button>
+          </div>
+
+        <p className="mb-2 mt-4 text-[12px] font-medium text-ink-2">Payment type</p>
+        <div className="grid gap-2 sm:grid-cols-2" role="group" aria-label="Payment type">
           <button
+            id="payment-type-upfront"
             type="button"
-            aria-pressed={form.paid}
-            onClick={() => setField('paid', !form.paid)}
+            aria-pressed={form.paid === true}
+            onClick={() => selectPaymentType(true)}
             className={cn(
               'flex w-full items-center justify-between gap-3 rounded-panel border px-4 py-3 text-left transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand/40',
-              form.paid
+              form.paid === true
                 ? 'border-brand bg-brand-soft'
                 : 'border-line bg-cloth-2/50 hover:border-line-strong'
             )}
@@ -634,18 +656,49 @@ export function OrderIntakeDrawer({ open, onClose, onCreated }) {
               <span
                 className={cn(
                   'block text-[13.5px] font-medium',
-                  form.paid ? 'text-ink' : 'text-ink-2'
+                  form.paid === true ? 'text-ink' : 'text-ink-2'
                 )}
               >
                 Paid upfront
               </span>
               <span className="mt-0.5 block text-[12px] text-muted">
-                Leave off if the customer pays on pickup.
+                Collect payment now at the counter.
               </span>
             </span>
-            {form.paid && <Check className="h-4 w-4 shrink-0 text-brand" aria-hidden="true" />}
+            {form.paid === true && <Check className="h-4 w-4 shrink-0 text-brand" aria-hidden="true" />}
           </button>
-          </div>
+          <button
+            type="button"
+            aria-pressed={form.paid === false}
+            onClick={() => selectPaymentType(false)}
+            className={cn(
+              'flex w-full items-center justify-between gap-3 rounded-panel border px-4 py-3 text-left transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand/40',
+              form.paid === false
+                ? 'border-brand bg-brand-soft'
+                : 'border-line bg-cloth-2/50 hover:border-line-strong'
+            )}
+          >
+            <span>
+              <span
+                className={cn(
+                  'block text-[13.5px] font-medium',
+                  form.paid === false ? 'text-ink' : 'text-ink-2'
+                )}
+              >
+                Pay on pickup
+              </span>
+              <span className="mt-0.5 block text-[12px] text-muted">
+                Collect when the customer claims the order.
+              </span>
+            </span>
+            {form.paid === false && <Check className="h-4 w-4 shrink-0 text-brand" aria-hidden="true" />}
+          </button>
+        </div>
+        {errors.paymentType && (
+          <p className="mt-2 text-[12.5px] text-danger" role="alert">
+            {errors.paymentType}
+          </p>
+        )}
 
           {form.paid && (
             <div className="mt-2 grid gap-3 rounded-panel border border-brand-line bg-brand-soft/50 px-4 py-3.5">
