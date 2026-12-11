@@ -23,10 +23,19 @@ router.get('/stats', orderController.stats);
 // GET /api/orders/:id - Get order detail
 router.get('/:id', validateId(), orderController.detail);
 
+// GET /api/orders/:id/events - Live status/payment updates (SSE)
+router.get('/:id/events', validateId(), orderController.streamStatus);
+
 // PATCH /api/orders/:id/status - Advance order status
 router.patch('/:id/status', validateId(), requireJsonObject, orderController.updateStatus);
 
-// PATCH /api/orders/:id/pay - Mark order as paid
+// POST /api/orders/:id/payments - Record a payment
+router.post('/:id/payments', validateId(), requireJsonObject, orderController.recordPayment);
+
+// GET /api/orders/:id/payments - Get payment history
+router.get('/:id/payments', validateId(), orderController.getPayments);
+
+// PATCH /api/orders/:id/pay - Mark order as paid (legacy)
 router.patch('/:id/pay', validateId(), orderController.pay);
 
 module.exports = router;

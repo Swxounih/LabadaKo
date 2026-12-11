@@ -1,7 +1,8 @@
 import { useEffect, useState } from 'react';
+import { useAuth } from '../../hooks/useAuth';
 import { Check, CircleAlert, CreditCard, Phone, Printer, Receipt, RotateCcw, User } from 'lucide-react';
 import { ordersApi } from '../../services/api';
-import { Button, Drawer, StatusBadge } from '../ui';
+import { Button, Drawer, Input, Select, StatusBadge } from '../ui';
 import { ClaimStub, StubPrintPortal } from './ClaimStub';
 import {
   STATUS,
@@ -21,9 +22,14 @@ import {
  * Supports both v1 and v2 order formats.
  */
 export function OrderDetailDrawer({ order, open, onClose, onChanged }) {
+  const { user } = useAuth();
   const [detail, setDetail] = useState(order);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState(null);
+  const [payAmount, setPayAmount] = useState('');
+  const [payTendered, setPayTendered] = useState('');
+  const [payMethod, setPayMethod] = useState('cash');
+  const [payReference, setPayReference] = useState('');
 
   // Helper to normalize order fields from both v1 and v2 formats
   const normalizeOrder = (o) => {
@@ -41,6 +47,10 @@ export function OrderDetailDrawer({ order, open, onClose, onChanged }) {
       rushFee: o.rushFee ?? o.rush_fee ?? 0,
       total: o.total ?? 0,
       paid: o.paid ?? false,
+      paidAmount:
+        o.paidAmount ??
+        (o.payments || []).reduce((sum, p) => sum + (Number(p.amount) || 0), 0),
+      payments: o.payments || [],
       rush: o.rush ?? false,
       weightKg: o.weightKg ?? 0,
       createdAt: o.createdAt ?? o.created_at,
@@ -67,6 +77,35 @@ export function OrderDetailDrawer({ order, open, onClose, onChanged }) {
       active = false;
     };
   }, [open, order?.id]);
+
+  // Pre-fill the payment form whenever the opened order (or its paid total)
+  // changes: amount defaults to the remaining balance, tendered/reference reset.
+  useEffect(() => {
+    if (!detail?.id) return;
+    const remaining = Math.max(0, Number(detail.total || 0) - Number(detail.paidAmount || 0));
+    /* eslint-disable react-hooks/set-state-in-effect -- syncing payment defaults from the loaded order */
+    setPayAmount(remaining > 0 ? remaining.toFixed(2) : '');
+    setPayTendered('');
+    setPayReference('');
+    /* eslint-enable react-hooks/set-state-in-effect */
+  }, [detail?.id, detail?.total, detail?.paidAmount]);
+
+  // Live updates: while open, refetch this order whenever the server
+  // publishes a status/payment change for it (another terminal may be acting)
+  useEffect(() => {
+    if (!open || !detail?.id) return;
+    const source = new EventSource(`/api/orders/${detail.id}/events`);
+    const onMessage = () => {
+      ordersApi
+        .get(detail.id)
+        .then((fresh) => setDetail(normalizeOrder(fresh)))
+        .catch(() => {
+          // Transient fetch failures self-heal on the next event/refetch
+        });
+    };
+    source.addEventListener('order-status', onMessage);
+    return () => source.close();
+  }, [open, detail?.id]);
 
   useEffect(() => {
     const clear = () => document.body.classList.remove('printing');
@@ -100,10 +139,67 @@ export function OrderDetailDrawer({ order, open, onClose, onChanged }) {
   const advance = () => {
     const next = getNextStatus(detail.status);
     if (!next) return;
-    runAction(() => ordersApi.updateStatus(detail.id, next, /* changedBy - would need current user */ 1));
+    if (!user?.id) {
+      setError('You must be signed in to update this order.');
+      return;
+    }
+    // Pay-before-release: hand over needs the full payment collected first.
+    // Guide staff straight to the payment field instead of failing on the API.
+    if (next === 'claimed') {
+      const normalized = normalizeOrder(detail);
+      if (!normalized.paid && normalized.paidAmount < normalized.total) {
+        setError('Collect the full payment before claiming this order.');
+        const el = document.getElementById(payMethod === 'cash' ? 'payTendered' : 'payReference');
+        el?.scrollIntoView({ behavior: 'smooth', block: 'center' });
+        el?.focus({ preventScroll: true });
+        return;
+      }
+    }
+    runAction(() => ordersApi.updateStatus(detail.id, next, user.id));
   };
 
-  const markPaid = () => runAction(() => ordersApi.markPaid(detail.id));
+  const recordPayment = () => {
+    if (!user?.id) {
+      setError('You must be signed in to collect a payment.');
+      return;
+    }
+    const normalized = normalizeOrder(detail);
+    const remaining = Math.max(0, (normalized.total || 0) - (normalized.paidAmount || 0));
+    const amount = Number(payAmount);
+    if (!Number.isFinite(amount) || amount <= 0) {
+      setError('Enter the payment amount.');
+      return;
+    }
+    if (amount > remaining) {
+      setError(`Amount exceeds the remaining balance of ${formatPeso(remaining)}.`);
+      return;
+    }
+    // Tendered (cash handed over) must cover the applied amount; change is computed from it
+    let tenderedAmount = amount;
+    if (payMethod === 'cash') {
+      if (payTendered.trim() === '') {
+        setError('Enter the amount received from the customer.');
+        return;
+      }
+      tenderedAmount = Number(payTendered);
+      if (!Number.isFinite(tenderedAmount) || tenderedAmount < amount) {
+        setError('Amount received must be at least the payment amount.');
+        return;
+      }
+    } else if (!payReference.trim()) {
+      setError('Reference is required for non-cash payments.');
+      return;
+    }
+    runAction(() =>
+      ordersApi.recordPayment(detail.id, {
+        amount,
+        tenderedAmount,
+        method: payMethod,
+        reference: payReference.trim() || null,
+        receivedBy: user.id,
+      })
+    );
+  };
 
   if (!detail) return null;
 
@@ -111,6 +207,19 @@ export function OrderDetailDrawer({ order, open, onClose, onChanged }) {
   const next = getNextStatus(normalized.status);
   const currentIndex = STATUS_ORDER.indexOf(normalized.status);
   const historyByStatus = new Map((normalized.history || []).map((entry) => [entry.status, entry]));
+
+  const remainingBalance = Math.max(0, normalized.total - normalized.paidAmount);
+  const payAmountNum = Number(payAmount);
+  const tenderedNum = Number(payTendered);
+  const payChange =
+    payTendered.trim() !== '' && Number.isFinite(tenderedNum) ? tenderedNum - payAmountNum : null;
+  const canRecord =
+    !!user?.id &&
+    Number.isFinite(payAmountNum) &&
+    payAmountNum > 0 &&
+    payAmountNum <= remainingBalance &&
+    (payMethod !== 'cash' || (payTendered.trim() !== '' && tenderedNum >= payAmountNum)) &&
+    (payMethod === 'cash' || !!payReference.trim());
 
   return (
     <>
@@ -137,9 +246,15 @@ export function OrderDetailDrawer({ order, open, onClose, onChanged }) {
                 </Button>
               )}
               {!normalized.paid && (
-                <Button variant="secondary" onClick={markPaid} disabled={busy}>
+                <Button
+                  variant="secondary"
+                  onClick={recordPayment}
+                  loading={busy}
+                  aria-disabled={!canRecord}
+                  className={canRecord ? undefined : 'cursor-not-allowed opacity-50'}
+                >
                   <CreditCard className="h-4 w-4" aria-hidden="true" />
-                  Mark paid
+                  Collect payment
                 </Button>
               )}
               <Button variant="outline" onClick={handlePrint}>
@@ -176,8 +291,8 @@ export function OrderDetailDrawer({ order, open, onClose, onChanged }) {
             </h3>
             <ol className="space-y-0">
               {STATUS_ORDER.map((key, index) => {
-                const done = index < currentIndex || normalized.status === 'claimed';
                 const current = index === currentIndex && normalized.status !== 'claimed';
+                const done = index < currentIndex || normalized.status === 'claimed';
                 const entry = historyByStatus.get(key);
                 const isLast = index === STATUS_ORDER.length - 1;
 
@@ -187,15 +302,15 @@ export function OrderDetailDrawer({ order, open, onClose, onChanged }) {
                       <span
                         className={cn(
                           'flex h-6 w-6 shrink-0 items-center justify-center rounded-full border text-[10px] font-semibold',
-                          done
-                            ? 'border-ready bg-ready text-white'
-                            : current
-                              ? 'border-brand bg-brand-soft text-brand'
+                          current
+                            ? 'border-brand bg-brand text-white ring-2 ring-brand/20'
+                            : done
+                              ? 'border-ready bg-ready text-white'
                               : 'border-line bg-cloth text-muted'
                         )}
                         aria-hidden="true"
                       >
-                        {done ? <Check className="h-3.5 w-3.5" /> : index + 1}
+                        {done || current ? <Check className="h-3.5 w-3.5" /> : index + 1}
                       </span>
                       {!isLast && <span className={cn('w-px flex-1', done ? 'bg-ready/40' : 'bg-line')} />}
                     </div>
@@ -281,7 +396,123 @@ export function OrderDetailDrawer({ order, open, onClose, onChanged }) {
                 <dt className="text-[12px] font-semibold uppercase tracking-[0.1em] text-muted">Total</dt>
                 <dd className="tnum text-right font-display text-[19px] text-ink">{formatPeso(normalized.total)}</dd>
               </div>
+              <div className="flex items-center justify-between gap-4 px-4 py-2.5">
+                <dt className="text-muted">Paid amount</dt>
+                <dd className="tnum text-right text-ink">{formatPeso(normalized.paidAmount)}</dd>
+              </div>
+              <div className="flex items-center justify-between gap-4 px-4 py-2.5">
+                <dt className="text-muted">Balance</dt>
+                <dd className={cn('tnum text-right font-medium', normalized.paid ? 'text-ready' : 'text-ticket')}>
+                  {formatPeso(Math.max(0, normalized.total - normalized.paidAmount))}
+                </dd>
+              </div>
             </dl>
+          </section>
+
+          <section aria-labelledby="payments-heading">
+            <h3 id="payments-heading" className="mb-3 text-[12px] font-semibold uppercase tracking-[0.12em] text-muted">
+              Payments
+            </h3>
+            {normalized.payments?.length ? (
+              <ul className="divide-y divide-line rounded-panel border border-line bg-cloth px-4 text-[13px]">
+                {normalized.payments.map((p) => (
+                  <li key={p.id} className="flex items-center justify-between gap-3 py-2.5">
+                    <span>
+                      <span className="font-medium text-ink">{formatPeso(p.amount)}</span>
+                      <span className="text-muted"> · {p.method}</span>
+                      {p.reference && <span className="text-muted"> · {p.reference}</span>}
+                      {p.tenderedAmount != null && p.method === 'cash' && (
+                        <span className="text-muted"> · cash received {formatPeso(p.tenderedAmount)}</span>
+                      )}
+                      {p.changeDue > 0 && (
+                        <span className="text-muted"> · change {formatPeso(p.changeDue)}</span>
+                      )}
+                    </span>
+                    <span className="text-right text-[12px] text-muted">
+                      {p.receivedBy?.fullName || p.receivedBy?.username || ''}
+                      {p.createdAt ? ` · ${formatDate(p.createdAt, { hour: undefined, minute: undefined })}` : ''}
+                    </span>
+                  </li>
+                ))}
+              </ul>
+            ) : (
+              <p className="rounded-panel border border-line bg-cloth px-4 py-3 text-[13px] text-muted">
+                No payments recorded yet.
+              </p>
+            )}
+
+            {!normalized.paid && (
+              <div className="mt-3 grid gap-3 rounded-panel border border-line bg-cloth-2/50 px-4 py-3.5">
+                <div className="flex items-center justify-between gap-2">
+                  <span className="text-[12px] font-medium text-muted">Payment amount</span>
+                  <span className="tnum text-[15px] font-semibold text-ink">
+                    {formatPeso(remainingBalance)}
+                  </span>
+                </div>
+                <div className="grid gap-3 sm:grid-cols-2">
+                  {payMethod === 'cash' && (
+                    <Input
+                      label="Cash received from customer"
+                      name="payTendered"
+                      type="number"
+                      inputMode="decimal"
+                      value={payTendered}
+                      onChange={(e) => setPayTendered(e.target.value)}
+                      placeholder={formatPeso(Math.max(0, normalized.total - normalized.paidAmount))}
+                      helperText="Cash handed over — change is calculated from this."
+                      required
+                    />
+                  )}
+                  <Select
+                    label="Payment method"
+                    name="payMethod"
+                    value={payMethod}
+                    onChange={(e) => setPayMethod(e.target.value)}
+                    className={payMethod === 'cash' ? undefined : 'sm:col-span-2'}
+                    options={[
+                      { value: 'cash', label: 'Cash' },
+                      { value: 'ewallet', label: 'E-wallet' },
+                      { value: 'bank_transfer', label: 'Bank transfer' },
+                      { value: 'card', label: 'Card' },
+                      { value: 'other', label: 'Other' },
+                    ]}
+                  />
+                </div>
+                <Input
+                  label={payMethod === 'cash' ? 'Reference number (optional)' : 'Reference number'}
+                  name="payReference"
+                  value={payReference}
+                  onChange={(e) => setPayReference(e.target.value)}
+                  placeholder="Transaction / auth code"
+                  required={payMethod !== 'cash'}
+                />
+                {payMethod === 'cash' && payChange !== null && (
+                  <p
+                    className={cn(
+                      'text-[12.5px] font-medium',
+                      payChange >= 0 ? 'text-ready' : 'text-danger'
+                    )}
+                    role="status"
+                  >
+                    {payChange >= 0
+                      ? `Change to customer: ${formatPeso(payChange)}`
+                      : `Short ${formatPeso(-payChange)} — amount received is less than the payment amount.`}
+                  </p>
+                )}
+                {payMethod !== 'cash' && (
+                  <p className="text-[12px] text-muted">Exact amount — no change for non-cash payments.</p>
+                )}
+                <Button
+                  onClick={recordPayment}
+                  loading={busy}
+                  aria-disabled={!canRecord}
+                  className={cn('justify-self-start', !canRecord && 'cursor-not-allowed opacity-50')}
+                >
+                  <CreditCard className="h-4 w-4" aria-hidden="true" />
+                  Collect payment
+                </Button>
+              </div>
+            )}
           </section>
 
           {normalized.notes && (

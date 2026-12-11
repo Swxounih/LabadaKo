@@ -30,6 +30,30 @@ export function useAuth() {
     }
   }, []);
 
+  // Silent re-fetch (no loading toggle) for cross-component refreshes:
+  // profile/password saves dispatch 'labadako:auth-changed' so the topbar
+  // and shell update the displayed name without a reload or spinner flash.
+  const refreshMe = useCallback(async () => {
+    try {
+      const data = await authApi.me();
+      setUser(data.user);
+      setPermissions(data.permissions || []);
+    } catch (err) {
+      if (err.status === 401) {
+        setUser(null);
+        setPermissions([]);
+      }
+    }
+  }, []);
+
+  useEffect(() => {
+    const onAuthChanged = () => {
+      refreshMe();
+    };
+    window.addEventListener('labadako:auth-changed', onAuthChanged);
+    return () => window.removeEventListener('labadako:auth-changed', onAuthChanged);
+  }, [refreshMe]);
+
   const login = useCallback(async (username, password) => {
     setError(null);
     setLoading(true);

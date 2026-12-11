@@ -202,6 +202,8 @@ CREATE TABLE IF NOT EXISTS `payments` (
   `id` INT UNSIGNED NOT NULL AUTO_INCREMENT,
   `order_id` INT UNSIGNED NOT NULL,
   `amount` DECIMAL(10,2) NOT NULL,
+  `tendered_amount` DECIMAL(10,2) DEFAULT NULL,    -- cash handed over by the customer
+  `change_due` DECIMAL(10,2) DEFAULT NULL,         -- tendered_amount - amount (server-computed)
   `method` ENUM('cash','ewallet','bank_transfer','card','other') NOT NULL,
   `reference` VARCHAR(100) DEFAULT NULL,        -- transaction ID, auth code, etc.
   `received_by` INT UNSIGNED NOT NULL,          -- user who received payment

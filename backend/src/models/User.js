@@ -97,11 +97,10 @@ async function listUsers({ page = 1, limit = 50, q = '', roleId, active } = {}) 
 
   const where = clauses.length ? `WHERE ${clauses.join(' AND ')}` : '';
 
-  const [countRow] = await connectionPool.query(
+  const countRow = await queryOne(
     `SELECT COUNT(*) as total FROM users u ${where}`, params
   );
-  // Using query helper would be better but need to handle params array
-  const total = Number(countRow?.[0]?.total || 0);
+  const total = Number(countRow?.total || 0);
 
   const rows = await query(
     `SELECT ${USER_COLUMNS} FROM users u JOIN roles r ON u.role_id = r.id ${where}

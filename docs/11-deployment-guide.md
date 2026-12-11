@@ -4,9 +4,9 @@
 
 **Implemented:** local development setup, database init/seed/migrate scripts (v2, 13 tables), session authentication with route guards, an Express production mode that serves the built SPA, and a Playwright auth-flow suite.
 
-**Not implemented:** authorization enforcement (403), login/tracking rate limiting, idle-session expiry, HTTPS termination, process management, database backups, monitoring, CI/CD, and any hosting configuration. The application should be treated as **local/staging only** until the gaps in [07-authentication-authorization.md](07-authentication-authorization.md) §7.1 and the v2 regressions in [MVP-CHECKLIST.md](MVP-CHECKLIST.md) are closed.
+**Not implemented:** full authorization enforcement (reports role decision pending; OWNER-only routes for employees/settings *are* enforced), login/tracking rate limiting, idle-session expiry, HTTPS termination, process management, database backups, monitoring, CI/CD, and any hosting configuration. The application should be treated as **local/staging only** until the gaps in [07-authentication-authorization.md](07-authentication-authorization.md) §7.1 are closed.
 
-> **Do not expose this application to the public internet.** Login now exists, but any authenticated employee can reach every staff endpoint (no permission enforcement), login attempts are unlimited, sessions live in memory, and order intake with add-ons currently fails. Anyone who can reach the API may still read/modify orders once logged in with guessed or shared credentials.
+> **Do not expose this application to the public internet.** Login and OWNER-route enforcement exist, but reports are open to any authenticated user, login attempts are unlimited, and sessions live in memory. Anyone who can reach the API may still read/modify orders once logged in with guessed or shared credentials.
 
 ## 11.2 Prerequisites
 
@@ -89,7 +89,7 @@ npm run build
 
 This runs `vite build` in `frontend/` and writes static assets to `frontend/dist`.
 
-> ⚠️ The `frontend/dist` currently in the working tree was built **before** the v2 migration and does not contain the login/auth changes. Always rebuild (`npm run build`) before serving production mode, and verify `/login`, `/dashboard`, and `/orders` against the built assets — the stale dist will silently serve the old app.
+> `frontend/dist` is gitignored build output and was rebuilt + verified on 2026-12-11 after the fix waves. Rebuild (`npm run build`) before every production serve and spot-check `/login`, `/dashboard`, and `/orders` against the built assets — a stale dist silently serves the old app.
 
 To serve the SPA and API from one Express process:
 
@@ -135,7 +135,8 @@ flowchart LR
 Before any public deployment:
 
 - [x] Authentication implemented — login/logout/session, bcrypt hashes, route guards (`docs/07-authentication-authorization.md`)
-- [ ] Authorization **enforced** — `requireRole`/`requirePermission` applied per route (403s); reports OWNER-only decided and enforced
+- [x] Authorization enforced on OWNER-only routes (`/api/employees`, `/api/settings` return 403 to staff)
+- [ ] Reports role decided and enforced (currently any authenticated user); `requirePermission` applied per route
 - [x] All staff API endpoints require a session (401 unauthenticated; catalog/quote/track/health public by design)
 - [ ] HTTPS enabled; `Secure`, `HttpOnly`, `SameSite` cookies configured (`Secure` already follows `NODE_ENV=production`)
 - [ ] `NODE_ENV=production` and error details hidden
@@ -168,13 +169,13 @@ Before any public deployment:
 ## 11.9 Known deployment risks
 
 1. **Authorization not enforced + no rate limiting.** Any logged-in employee reaches every staff endpoint; login can be brute-forced; public tracking can be enumerated. See [07-authentication-authorization.md](07-authentication-authorization.md) §7.1.
-2. **v2 functional regressions.** Intake with add-ons returns `400` (pricing still hardcoded, DB prices ignored), `/track` renders blank (layout mismatch), payments endpoints are unregistered. Fix before staging sign-off — see [MVP-CHECKLIST.md](MVP-CHECKLIST.md) Phases 1/2/8.
+2. **Reporting still flag-based.** Payments are recorded with timestamps, but reports/dashboard still derive “collected” from the `paid` flag on the order date — collections-by-payment-date is not yet attributed correctly. Receipts/refunds also don't exist yet.
 3. **Timezone drift.** Daily reports depend on `TZ_OFFSET_HOURS=8`; claim prefixes use UTC. Set the server timezone deliberately and document it.
 4. **Claim-number race.** Concurrent inserts can collide; the unique index returns `409` rather than corrupting data, but retries are not automatic.
 5. **Partial atomicity.** Order creation is transactional, but status advances still write the order update and history insert separately — a failure between them could leave an incomplete audit trail.
 6. **Browser printing only.** No receipt-printer or PDF-download integration exists.
 7. **No automated backups or monitoring out of the box.** Sessions are in-memory (restart = logout for everyone; single-instance only).
-8. **Stale artifacts in the tree.** `frontend/dist` (pre-v2 build), untracked `backend/cookies.txt`, `frontend/debug-login.png`, `frontend/test-results/` — rebuild dist for releases and gitignore/remove the artifacts; never commit cookies or screenshots with session data.
+8. **Session/debug artifacts.** `cookies*.txt` session jars, `frontend/debug-login.png`, and `frontend/test-results/` are gitignored — keep them out of commits and delete local cookie jars (they contain live session cookies). Dev-DB test rows from verification (`TEST` service/add-on, Wave test customer/order) should be cleaned before any shared deployment.
 
 ## 11.10 Rollback
 

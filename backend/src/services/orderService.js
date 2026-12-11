@@ -6,6 +6,10 @@
 const Order = require('../models/Order');
 const { STATUSES, isValidTransition } = require('../utils/status');
 const { badRequest, notFound } = require('../middleware/errorHandler');
+const { round2 } = require('../utils/pricing');
+const { publishOrder } = require('../realtime/orderEvents');
+
+const PAYMENT_METHODS = ['cash', 'ewallet', 'bank_transfer', 'card', 'other'];
 
 /**
  * Create order service
@@ -19,11 +23,13 @@ function createOrderService() {
    */
   async function withDetails(order) {
     if (!order) return null;
-    const [history, addons] = await Promise.all([
+    const [history, addons, payments] = await Promise.all([
       Order.getOrderStatusHistory(order.id),
       Order.getOrderAddons(order.id),
+      Order.getOrderPayments(order.id),
     ]);
-    return { ...order, history, addons };
+    const paidAmount = round2(payments.reduce((sum, p) => sum + (Number(p.amount) || 0), 0));
+    return { ...order, history, addons, payments, paidAmount };
   }
 
   return {
@@ -45,12 +51,42 @@ function createOrderService() {
         rush = false,
         addonIds = [],
         paid = false,
-        notes = ''
+        notes = '',
+        initialPayment = null
       } = input || {};
 
       // Validation
-      if (!customerId && (!walkinGivenName || !walkinSurname)) {
-        throw badRequest('Customer name is required');
+      if (!customerId && (!walkinGivenName?.trim() || !walkinSurname?.trim())) {
+        throw badRequest('Customer given name and surname are required');
+      }
+
+      // Phone (walk-in path): optional, but must be an 11-digit PH mobile (09…)
+      let normalizedWalkinPhone = walkinPhone;
+      if (!customerId && walkinPhone) {
+        let digits = String(walkinPhone).replace(/\D/g, '');
+        if (digits.startsWith('63') && digits.length > 11) digits = `0${digits.slice(2)}`;
+        if (!/^09\d{9}$/.test(digits)) {
+          throw badRequest('Phone must be an 11-digit mobile number (e.g. 0917 000 0000)');
+        }
+        normalizedWalkinPhone = digits;
+      }
+
+      // Upfront payment collected at intake (recorded atomically with the order)
+      let normalizedInitialPayment = null;
+      if (initialPayment) {
+        const method = initialPayment.method || 'cash';
+        if (!PAYMENT_METHODS.includes(method)) {
+          throw badRequest(`Invalid payment method: ${method}`);
+        }
+        const tenderedAmount = round2(Number(initialPayment.tenderedAmount));
+        if (!Number.isFinite(tenderedAmount) || tenderedAmount <= 0) {
+          throw badRequest('Amount received must be greater than 0');
+        }
+        const reference = String(initialPayment.reference || '').trim() || null;
+        if (method !== 'cash' && !reference) {
+          throw badRequest('Payment reference is required for non-cash payments');
+        }
+        normalizedInitialPayment = { tenderedAmount, method, reference };
       }
       if (!serviceId) throw badRequest('Service is required');
       if (!userId) throw badRequest('User ID is required');
@@ -58,17 +94,18 @@ function createOrderService() {
 
       const order = await Order.createOrder({
         customerId,
-        walkinGivenName,
-        walkinMiddleName,
-        walkinSurname,
-        walkinPhone,
+        walkinGivenName: walkinGivenName?.trim() || null,
+        walkinMiddleName: walkinMiddleName?.trim() || null,
+        walkinSurname: walkinSurname?.trim() || null,
+        walkinPhone: normalizedWalkinPhone,
         serviceId,
         userId,
         weightKg: Number(weightKg),
         rush: !!rush,
         addonIds,
         paid: !!paid,
-        notes
+        notes,
+        initialPayment: normalizedInitialPayment
       });
 
       return withDetails(order);
@@ -124,8 +161,21 @@ function createOrderService() {
         throw badRequest(`Cannot change status from ${order.status} to ${status}`);
       }
 
+      // Pay-before-release: an order can only be claimed once fully paid.
+      // Coverage comes from recorded payments; the legacy paid flag is
+      // grandfathered for orders flagged before payments were recorded.
+      if (status === 'claimed' && !order.paid) {
+        const payments = await Order.getOrderPayments(id);
+        const paidAmount = payments.reduce((sum, p) => sum + (Number(p.amount) || 0), 0);
+        if (paidAmount < Number(order.total) - 0.005) {
+          throw badRequest('Collect the full payment before claiming this order');
+        }
+      }
+
       const updatedOrder = await Order.updateStatus(id, status, changedBy);
-      return withDetails(updatedOrder);
+      const detailed = await withDetails(updatedOrder);
+      publishOrder(detailed);
+      return detailed;
     },
 
     /**
@@ -134,19 +184,56 @@ function createOrderService() {
      * @returns {Promise<Object>} Updated order with payment
      */
     async recordPayment(input) {
-      const { orderId, amount, method, reference, receivedBy, notes } = input || {};
+      const { orderId, amount, method, tenderedAmount, reference, receivedBy, notes } = input || {};
 
       if (!orderId) throw badRequest('Order ID is required');
-      if (!amount || amount <= 0) throw badRequest('Amount must be greater than 0');
-      if (!method) throw badRequest('Payment method is required');
+      const appliedAmount = round2(Number(amount));
+      if (!Number.isFinite(appliedAmount) || appliedAmount <= 0) {
+        throw badRequest('Amount must be greater than 0');
+      }
+      if (!PAYMENT_METHODS.includes(method)) {
+        throw badRequest('A valid payment method is required');
+      }
       if (!receivedBy) throw badRequest('Received by user ID is required');
+      if (method !== 'cash' && !String(reference || '').trim()) {
+        throw badRequest('Payment reference is required for non-cash payments');
+      }
 
       const order = await Order.findById(orderId);
       if (!order) throw notFound('Order not found');
 
-      const payment = await Order.recordPayment({ orderId, amount, method, reference, receivedBy, notes });
+      const existingPayments = await Order.getOrderPayments(orderId);
+      const paidSoFar = existingPayments.reduce((sum, p) => sum + (Number(p.amount) || 0), 0);
+      const remaining = round2(Number(order.total) - paidSoFar);
+      if (appliedAmount > remaining) {
+        throw badRequest('Payment exceeds the remaining balance');
+      }
+      if (appliedAmount < remaining) {
+        throw badRequest('Payment must settle the remaining balance in full (no partial payments)');
+      }
+
+      // Cash tendered must cover the applied amount; non-cash is exact by definition
+      let tendered = appliedAmount;
+      if (method === 'cash' && tenderedAmount !== undefined && tenderedAmount !== null && tenderedAmount !== '') {
+        tendered = round2(Number(tenderedAmount));
+        if (!Number.isFinite(tendered) || tendered < appliedAmount) {
+          throw badRequest('Amount received must be at least the payment amount');
+        }
+      }
+
+      const payment = await Order.recordPayment({
+        orderId,
+        amount: appliedAmount,
+        tenderedAmount: tendered,
+        method,
+        reference: String(reference || '').trim() || null,
+        receivedBy,
+        notes,
+      });
       const updatedOrder = await Order.findById(orderId);
-      return { order: await withDetails(updatedOrder), payment };
+      const detailed = await withDetails(updatedOrder);
+      publishOrder(detailed);
+      return { order: detailed, payment };
     },
 
     /**

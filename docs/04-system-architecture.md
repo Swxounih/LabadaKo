@@ -5,7 +5,7 @@
 LabadaKo is a decoupled single-page application (SPA) and REST API backed by MySQL. In development, Vite serves the SPA on port 5173 and proxies `/api` to Express on port 3000. In production, Express can serve the built SPA from `frontend/dist` and expose the same API.
 
 **Implemented:** the React SPA, the Express layered API, MySQL access (13-table v2 schema), reporting, public tracking, and session authentication with frontend route guards.
-**Planned:** authorization enforcement (403s), DB-driven pricing, routed payments, and any deployment automation. See [MVP-CHECKLIST.md](MVP-CHECKLIST.md) for the audited state.
+**Planned:** full authorization enforcement (reports decision), payment receipts/refunds, reports-by-payment-date, and any deployment automation. DB-driven pricing, routed payments, and OWNER-route enforcement were completed in the fix waves. See [MVP-CHECKLIST.md](MVP-CHECKLIST.md) for the audited state.
 
 ```mermaid
 flowchart LR
@@ -117,7 +117,7 @@ The session strategy was decided and built as shown (server-side sessions; no JW
 
 ## 4.7 Authorization flow
 
-**Current state:** RBAC data model and middleware are implemented but **not enforced**. `roles`/`permissions`/`role_permissions` are seeded (OWNER = all, EMPLOYEE = operational subset) and `GET /api/auth/me` returns the user's permissions, but `requireRole`/`requirePermission` are applied to no route — any authenticated user reaches every staff endpoint.
+**Current state:** RBAC model/middleware implemented and **partially enforced**. `requireRole('OWNER')` guards `/api/employees` and `/api/settings` (staff → `403`, live-verified), mirrored by sidebar hiding + a frontend `RequireOwner` guard. `requirePermission` is still unapplied, and reports remain open to any authenticated user pending the role decision.
 
 **Intended design (pending enforcement):** role-based access control with `OWNER` and `EMPLOYEE`, middleware running after authentication on staff endpoints:
 
@@ -145,23 +145,23 @@ LabadaKo/
 │   │   │   ├── reportController.js
 │   │   │   └── trackController.js
 │   │   ├── middleware/
-│   │   │   ├── auth.js       (requireAuth applied; requireRole/requirePermission defined, unused)
+│   │   │   ├── auth.js       (requireAuth applied; requireRole applied to employees/settings; requirePermission unused)
 │   │   │   ├── errorHandler.js
 │   │   │   └── validate.js
 │   │   ├── models/
 │   │   │   ├── AuditLog.js   (model only; nothing writes audit logs yet)
-│   │   │   ├── Customer.js   (model only; no routes/UI yet)
+│   │   │   ├── Customer.js   (backed by /api/customers + Customers page + intake linking)
 │   │   │   ├── Order.js
-│   │   │   ├── Payment.js    (model exists; HTTP routes not registered)
+│   │   │   ├── Payment.js    (used via Order.recordPayment / payments endpoints)
 │   │   │   ├── Service.js
-│   │   │   ├── Settings.js   (model only; business_settings unused)
+│   │   │   ├── Settings.js   (backed by /api/settings + Settings page)
 │   │   │   ├── StatusHistory.js  (v1 orphan — superseded by Order.getOrderStatusHistory)
 │   │   │   └── User.js
 │   │   ├── routes/
 │   │   │   ├── index.js        (protectedRouter: requireAuth → orders, reports)
 │   │   │   ├── authRoutes.js
 │   │   │   ├── catalogRoutes.js
-│   │   │   ├── orderRoutes.js  (note: payments routes missing)
+│   │   │   ├── orderRoutes.js  (incl. POST/GET /:id/payments)
 │   │   │   ├── reportRoutes.js
 │   │   │   └── trackRoutes.js
 │   │   ├── services/

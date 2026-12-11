@@ -2,12 +2,12 @@
 
 LabadaKo is a web-based laundry shop management and point-of-sale (POS) system. It replaces a paper logbook with a shared order desk: take in a bag of laundry, weigh it, price it, print a claim stub, move it through washing and pickup, and let customers check the status with their claim number.
 
-> **Status: In development (post-v2-migration audit, 2026-12-11).** The database is now a normalized 13-table v2 schema, session login with role-gated pages is implemented, and the core order workflow, reports, and public tracking APIs work. Known regressions remain: order intake **with add-ons fails** (pricing still hardcoded), the public `/track` page currently renders blank (layout bug), and payments endpoints exist in code but are not routed. See [docs/MVP-CHECKLIST.md](docs/MVP-CHECKLIST.md) (56/102, audited) for the live progress tracker and [docs/README.md](docs/README.md) for the full documentation index.
+> **Status: In development (v2 migration + management modules + fix waves, 2026-12-11).** A normalized 13-table schema, session login with OWNER-enforced routes, management pages (Customers, Employees, Services, Settings), DB-driven pricing, and end-to-end payment recording (partial/full, overpay-protected) are implemented and live-verified. Remaining gaps: reports still derive collections from the `paid` flag, no receipts/refunds, landing-page prices/shop info are hardcoded, and session hardening (idle expiry, rate limits) is pending. See [docs/MVP-CHECKLIST.md](docs/MVP-CHECKLIST.md) (77/102, audited) for the live progress tracker and [docs/README.md](docs/README.md) for the full documentation index.
 
 ## Implemented features
 
 - Order intake with customer name, phone, service, weight, add-ons, rush option, upfront payment, and notes
-- Server-side pricing: per-kilo rates, 3 kg minimum, add-ons, and 25% rush surcharge — ⚠️ currently hardcoded rates (DB catalog prices are served but ignored by computation; add-on orders fail — see Limitations)
+- Server-side **DB-driven** pricing: catalog per-kilo rates, per-service minimum kg, flat/percent add-ons, and 25% rush surcharge (unit-tested)
 - Unique claim numbers in `LS-YYYYMMDD-NNNN` format
 - Status workflow: received → washing → ready → claimed (one step forward only)
 - Status history and timestamps for received, ready, and claimed
@@ -17,7 +17,8 @@ LabadaKo is a web-based laundry shop management and point-of-sale (POS) system. 
 - Reports: sales for a custom date range, previous-period comparison, service mix, per-day detail, and an unclaimed-shelf report
 - CSV export and print stylesheet for reports
 - Public landing page and claim-number tracking page (no login) — tracking API works; the `/track` page UI is currently blank (layout bug, tracked in the checklist)
-- Session authentication: login page, protected staff routes, bcrypt password hashes, `OWNER`/`EMPLOYEE` roles with a seeded permission matrix (enforcement on routes is still pending — any logged-in user can reach every staff endpoint)
+- Session authentication: login page, protected staff routes, bcrypt password hashes, `OWNER`/`EMPLOYEE` roles with a seeded permission matrix; employees/settings routes are OWNER-enforced (`403`) in API + UI
+- Management modules: Customers (search/create/edit + intake linking/dupe warning), Employees (create/search/edit/deactivate), Services & Add-ons (tabs, flat/percent, active toggles), Settings (shop info, 7-day hours, timezone/currency), and payment recording with partial-payment balance + history in the order drawer
 - Normalized v2 database (13 tables): users/roles/permissions, customers, services/addons catalog, orders with FKs and price snapshots, order add-ons, status history with actor, payments schema, business settings, audit log schema
 - Light and dark color schemes, responsive layout, and collapsible staff sidebar
 
@@ -28,8 +29,8 @@ LabadaKo is a web-based laundry shop management and point-of-sale (POS) system. 
 | Frontend | React 19, Vite 8, React Router 7, Tailwind CSS 4, Lucide icons | Implemented |
 | Backend | Node.js, Express 5, mysql2/promise, dotenv, cors | Implemented |
 | Database | MySQL 8 (utf8mb4), no ORM | Implemented |
-| Tests | Playwright auth-flow suite (`frontend/tests/`, last run passed 2026-12-11 with weak create assertions); backend `npm test` is still a placeholder; ESLint (0 errors, 1 warning) | Partial |
-| Auth | Session-cookie login, bcryptjs hashes, `OWNER`/`EMPLOYEE` roles + permission matrix; route guards on staff pages/APIs | Implemented (403 enforcement, idle expiry, login rate-limiting still missing) |
+| Tests | Backend pricing unit tests (10 passing, `node --test`); Playwright auth-flow suite (last run passed 2026-12-11, weak create assertions); ESLint (0 errors, 1 warning); production build verified | Partial |
+| Auth | Session-cookie login, bcryptjs hashes, `OWNER`/`EMPLOYEE` roles + permission matrix; guards on staff pages/APIs; OWNER-only enforcement on employees/settings | Implemented (reports role decision, idle expiry, login rate-limiting still missing) |
 
 ## Project structure
 
@@ -137,14 +138,13 @@ Start at [docs/README.md](docs/README.md). Key references:
 
 ## Current limitations
 
-- **Authentication exists, authorization is not enforced.** Login/session/route guards work, but `requirePermission`/`requireRole` are applied to no route — any logged-in employee reaches reports and every staff endpoint. No login rate-limiting, no idle-session expiry, in-memory sessions. Close these before any public deployment.
-- **Known v2 regressions (fix first):** order intake **with add-ons fails** (`400` — pricing still uses hardcoded rates and rejects DB addon objects; quotes also ignore DB prices); the public **`/track` page renders blank** (shared `PublicLayout` children/`<Outlet />` mismatch); the orders **service filter no-ops**; Dashboard latest-orders and the unclaimed report table read v1 fields and render blanks.
-- **Payments table exists but is unreachable.** `POST/GET /api/orders/:id/payments` handlers were never registered as routes; orders still carry a boolean `paid` flag and the legacy mark-paid path writes no payment row. Partial payments, methods/references, and receipts are not usable yet.
-- **Customer registry is dormant.** The `customers` table and model exist, but there are no endpoints/UI and intake always records walk-ins on the order.
-- **No service-management screen.** Services/add-ons are stored in the DB (and served by the catalog API), but there are no admin endpoints/UI — and computation ignores DB prices until pricing is made DB-driven.
-- **Dormant system tables.** `business_settings` and `audit_logs` (plus their models) are created but unused; the landing page shows hardcoded prices and no address/hours/contact details.
+- **Authorization is only partially enforced.** Employees/settings are OWNER-only (`403`), but reports are open to any authenticated user (role decision pending) and `requirePermission` is unapplied. No login rate-limiting, no idle-session expiry, in-memory sessions. Close these before any public deployment.
+- **Reporting still derives “collected” from the `paid` flag.** Payments are recorded with timestamps (partial/full, overpay-protected), but reports/dashboard don't yet attribute collections by payment date.
+- **No payment receipts or refunds.** Recording exists end-to-end; the claim stub is not a transaction receipt.
+- **Public site lags the data.** Landing prices are hardcoded (can drift from DB catalog prices) and shop address/hours/contact — though maintainable in Settings — are not displayed publicly. Duplicate-customer detection is phone-exact only.
+- **Audit log table is unused.** `audit_logs` exists but nothing writes to it; attribution rides on `changed_by`/status history. Employee contact fields (email/phone) don't exist.
 - **Printing uses the browser print dialog**, not a receipt printer or direct PDF download.
-- **Test coverage is thin.** ESLint is clean (1 warning); a Playwright auth-flow suite exists and last ran green, but its create-order assertion is weak, there are no unit/API/component tests, no CI, and the checked-in `frontend/dist` predates v2 (rebuild before serving production).
+- **Test coverage is thin.** Pricing unit tests and a Playwright auth suite exist; no API/component tests, no CI, responsive/print QA is v1-era stale, and its create-order assertion is weak. ESLint is clean (1 warning) and the production build was re-verified — rebuild `dist/` before every release.
 
 ## License
 

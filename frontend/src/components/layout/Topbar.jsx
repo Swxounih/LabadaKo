@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from 'react';
 import { Link, useNavigate } from 'react-router-dom';
-import { Menu, Plus, Search, LogOut, ChevronDown } from 'lucide-react';
+import { Menu, Plus, Search, LogOut, ChevronDown, User } from 'lucide-react';
 import { Logo } from '../ui';
 
 /**
@@ -47,7 +47,9 @@ export function Topbar({ onOpenNav, user, onLogout }) {
   const handleSubmit = (event) => {
     event.preventDefault();
     const query = term.trim();
-    navigate(query ? `/orders?q=${encodeURIComponent(query)}` : '/orders');
+    // Global search spans every order (including claimed), not just the
+    // default Active shop-floor view.
+    navigate(query ? `/orders?q=${encodeURIComponent(query)}&status=all` : '/orders');
     setTerm('');
     inputRef.current?.blur();
   };
@@ -103,14 +105,6 @@ export function Topbar({ onOpenNav, user, onLogout }) {
 
         <div className="ml-auto flex items-center gap-2">
           <Link
-            to="/orders"
-            className="rounded-field p-2 text-ink-2 transition-colors hover:bg-cloth-2 hover:text-ink sm:hidden"
-            aria-label="Search orders"
-          >
-            <Search className="h-5 w-5" />
-          </Link>
-
-          <Link
             to="/orders?new=1"
             className="inline-flex h-9 items-center gap-1.5 rounded-field bg-brand px-3 text-[13.5px] font-medium text-white transition-colors hover:bg-brand-hover"
           >
@@ -142,6 +136,14 @@ export function Topbar({ onOpenNav, user, onLogout }) {
                   <p className="text-sm font-medium text-ink">{user?.fullName || 'Staff'}</p>
                   <p className="text-xs text-muted capitalize">{userRole.toLowerCase()}</p>
                 </div>
+                <Link
+                  to="/profile"
+                  onClick={() => setUserMenuOpen(false)}
+                  className="flex items-center gap-2 px-3 py-2 text-[13.5px] text-ink-2 hover:bg-cloth-2 hover:text-ink"
+                >
+                  <User className="h-4 w-4" />
+                  Profile
+                </Link>
                 <button
                   type="button"
                   onClick={handleLogout}

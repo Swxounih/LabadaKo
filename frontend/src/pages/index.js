@@ -5,3 +5,8 @@ export { default as Reports } from './Reports';
 export { default as Tracking } from './Tracking';
 export { default as Landing } from './Landing';
 export { default as Login } from './Login';
+export { default as Customers } from './Customers';
+export { default as Employees } from './Employees';
+export { default as Services } from './Services';
+export { default as Settings } from './Settings';
+export { default as Profile } from './Profile';

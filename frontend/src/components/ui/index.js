@@ -14,3 +14,6 @@ export { Segmented } from './Segmented';
 export { Switch } from './Switch';
 export { PageHeader } from './PageHeader';
 export { default as Logo, LogoMark } from './Logo';
+export { default as Tabs } from './Tabs';
+export { default as Toast } from './Toast';
+export { default as Section } from './Section';

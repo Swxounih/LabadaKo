@@ -16,6 +16,7 @@ const Select = forwardRef(({
   required = false,
   disabled = false,
   placeholder,
+  value,
   ...props
 }, ref) => {
   const fieldId = id || name || label?.toLowerCase().replace(/\s+/g, '-');
@@ -47,6 +48,9 @@ const Select = forwardRef(({
           )}
           aria-invalid={error ? 'true' : 'false'}
           aria-describedby={describedBy}
+          // Null/undefined + placeholder = controlled empty, so the disabled
+          // placeholder option shows instead of the browser picking option #1
+          value={value ?? (placeholder ? '' : undefined)}
           {...props}
         >
           {placeholder && (

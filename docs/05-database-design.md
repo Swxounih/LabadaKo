@@ -15,9 +15,8 @@
 
 **What is actually used today** (important — schema landing ≠ wired up):
 
-- **Fully used:** `roles`/`users` (login, session auth), `services`/`addons` (catalog endpoint — see pricing caveat), `orders`, `order_addons`, `order_status_history`.
-- **Created but unreachable:** `payments` — table, `Payment` model, and record/get logic in `Order` exist, but the HTTP routes were never registered in `backend/src/routes/orderRoutes.js`. Orders still carry the boolean `paid` flag and the legacy `PATCH /orders/:id/pay` writes no payment row.
-- **Created but unused by any route/UI:** `customers` (model exists; intake always creates walk-ins), `business_settings` + `Settings` model, `audit_logs` + `AuditLog` model. No code currently writes audit logs.
+- **Fully used:** `roles`/`users` (login, session auth), `services`/`addons` (catalog + DB-driven pricing), `orders`, `order_addons`, `order_status_history`, `payments` (routes registered; drawer records payments), `customers` (CRUD endpoints/page + intake linking), `business_settings` (settings endpoints/page).
+- **Created but still unused:** `audit_logs` + `AuditLog` model — no code writes audit logs yet; attribution rides on `changed_by`/history columns. Orders still also carry the boolean `paid` flag (kept in sync when payments reach the total; legacy `PATCH /orders/:id/pay` writes no payment row, and reports still derive “collected” from the flag — see §5.9).
 
 The v1 two-table schema (`database/schema.sql`: `orders` + `status_history`) is superseded. Existing v1 databases migrate with `backend/scripts/migrate-v2.js` after applying `schema_v2.sql` (run `npm run db:init` against the target DB first so the v2 tables exist).
 
@@ -118,11 +117,11 @@ erDiagram
 - `role_permissions(role_id, permission_id)` — composite PK, both FKs `ON DELETE CASCADE`. Seeded: OWNER = all seeded permissions, EMPLOYEE = operational subset.
 - `users(id, username UNIQUE, password_hash, given_name, middle_name, surname, role_id FK → roles ON DELETE RESTRICT, active, last_login_at, created_at, updated_at)` — passwords are bcryptjs hashes (cost 12), verified in `backend/src/models/User.js`. Seeded accounts: `owner` / `staff` (password `changeme123` — **change before any real use**). Deactivation is the `active` flag; login, `/auth/me`, and `requireAuth` all reject inactive users.
 
-Enforcement note: `requireRole`/`requirePermission` middleware exists (`backend/src/middleware/auth.js`) but is applied to **no route** today — any authenticated user reaches every staff endpoint. See [07-authentication-authorization.md](07-authentication-authorization.md).
+Enforcement note: `requireRole('OWNER')` is applied to the employees and settings routers (staff session gets `403`, live-verified); `requirePermission` and reports role checks are not applied to any route yet. See [07-authentication-authorization.md](07-authentication-authorization.md).
 
 ## 5.4 `customers`
 
-`customers(id, given_name, middle_name, surname, phone, email, address, notes, created_at, updated_at)` with indexes on phone and `(surname, given_name)`. `backend/src/models/Customer.js` implements `findById`, `findByPhone`, `search`, `createCustomer`, `updateCustomer`, `findOrCreate`, `getCustomerStats` — but no route or UI calls them, and the intake drawer always submits `customerId: null` (walk-in path). Treat the registry as dormant until endpoints/UI land.
+`customers(id, given_name, middle_name, surname, phone, email, address, notes, created_at, updated_at)` with indexes on phone and `(surname, given_name)`. Fully wired: `Customer` model (`findById`, `findByPhone`, `search`, `createCustomer`, `updateCustomer`, `findOrCreate`, `getCustomerStats`) behind `/api/customers` endpoints and the Customers page; the intake drawer searches existing customers, links them via `customer_id`, and warns on duplicate phone numbers. `findOrCreate` remains unused (intake links explicitly instead).
 
 ## 5.5 Catalog: `services`, `addons`
 
@@ -131,13 +130,7 @@ Enforcement note: `requireRole`/`requirePermission` middleware exists (`backend/
 
 `GET /api/services` serves these tables (including `id` since the 2026-12-11 fix). `Service` model CRUD exists, but there are no admin endpoints/UI yet.
 
-> **Pricing divergence caveat (known defect):** price *computation* does **not** read these tables. `computePrice` in `backend/src/utils/pricing.js` still uses hardcoded `SERVICE_RATES`/`ADDONS`, `MIN_KG = 3`, and `RUSH_SURCHARGE = 0.25`. Consequences, live-verified 2026-12-11:
-> - DB prices (e.g. `wash_dry` ₱70/kg, `wash_dry_fold` ₱90/kg, `fabric_conditioner` ₱20) are displayed by the catalog/intake but quotes charge hardcoded rates (₱45/₱60/₱15).
-> - DB-only add-on codes (`special_detergent`, percent-type `rush`) are unknown to the calculator.
-> - Per-service `min_kg` (e.g. `dry_clean` = 1) is ignored; the global 3 kg minimum always applies.
-> - Passing add-on objects (what v2 code sends) fails with `400 Unknown add-on: [object Object]`.
->
-> Fixing this (DB-driven `computePrice`) is the top Phase 1/6 follow-up. See [MVP-CHECKLIST.md](MVP-CHECKLIST.md).
+> **Pricing is DB-driven (fixed 2026-12-11):** `computePrice` in `backend/src/utils/pricing.js` now takes `ratePerKg`, per-service `minKg`, and add-on rows (`{code, price, type}`) from these tables — flat add-ons add their price, percent add-ons add a percentage of the base. Quotes and order creation resolve rows via the `Service` model, so dynamically created services/add-ons (including uppercase codes and per-service minimums like `dry_clean` = 1 kg) work without code changes. The legacy hardcoded `SERVICE_RATES`/`ADDONS` exports remain in the util for backward compatibility but are no longer used for computation. Note: selecting both the rush *flag* and the percent-type `rush` add-on applies both surcharges — pick one in the UI flow. Covered by `backend/tests/pricing.test.js`.
 
 ## 5.6 `orders`
 
@@ -153,7 +146,7 @@ Enforcement note: `requireRole`/`requirePermission` middleware exists (`backend/
 | `weight_kg` | `DECIMAL(6,2)` | NOT NULL | Actual weight (billing minimum applied in pricing, caveat above) |
 | `rush` | `TINYINT(1)` | NOT NULL, default 0 | |
 | `base_price`, `addon_total`, `rush_fee`, `total` | `DECIMAL(10,2)` | NOT NULL | **Price snapshots at order time** — later catalog edits do not rewrite history |
-| `paid` | `TINYINT(1)` | NOT NULL, default 0 | Retained v1 flag; claimed ⇒ paid; not yet derived from `payments` |
+| `paid` | `TINYINT(1)` | NOT NULL, default 0 | Derived from `payments` coverage (pay-before-release gate on claim); retained as the reporting flag |
 | `status` | `ENUM('received','washing','ready','claimed')` | NOT NULL, default `received` | |
 | `notes` | `TEXT` | NULL | |
 | `created_at` | `DATETIME` | NOT NULL, default CURRENT_TIMESTAMP | Set by app on insert |
@@ -171,23 +164,23 @@ Indexes: `uk_claim_no` (unique), `idx_customer_id`, `idx_service_id`, `idx_user_
 
 ## 5.9 `payments`
 
-`payments(id, order_id FK → orders ON DELETE RESTRICT, amount DECIMAL(10,2), method ENUM('cash','ewallet','bank_transfer','card','other'), reference VARCHAR(100) NULL, received_by FK → users ON DELETE RESTRICT, notes, created_at)`. Semantics when wired: one row per payment (partial payments allowed), `orders.paid` flips to 1 when `SUM(amount) >= orders.total` (logic in `Order.recordPayment`). **Today this is unreachable:** no routes are registered for `POST`/`GET /api/orders/:id/payments`, the frontend never calls them, and the legacy mark-paid path writes no row. Reports therefore still derive “collected” from the `paid` flag rather than payment timestamps.
+`payments(id, order_id FK → orders ON DELETE RESTRICT, amount DECIMAL(10,2), tendered_amount DECIMAL(10,2) NULL, change_due DECIMAL(10,2) NULL, method ENUM('cash','ewallet','bank_transfer','card','other'), reference VARCHAR(100) NULL, received_by FK → users ON DELETE RESTRICT, notes, created_at)`. Semantics (wired and live-verified): one row per payment; **partial payments are rejected by policy** — every recording must settle the remaining balance in full. `amount` is the applied amount (must equal remaining), `tendered_amount` is what the customer handed over (defaults to `amount` for non-cash), and `change_due = tendered_amount − amount` is **server-computed** on insert. `orders.paid` flips to 1 when `SUM(amount) >= orders.total`; under/overpayment is rejected with `400` + transaction rollback (`Order.recordPayment`, plus a service-layer pre-check), and claiming is gated on full coverage. Upfront intake payments use the same columns via `initialPayment` on order creation (tendered must cover the total, applied = total, inserted in the creation transaction; existing DBs gain the columns via `backend/scripts/migrate-payment-tendered.js`). The drawer records payments (amount/tendered/method/reference, `receivedBy` from session) and renders history with received/change. Residual: reference is staff-entered (not system-generated), no receipts/refunds yet, and reports still derive “collected” from the `paid` flag rather than payment timestamps.
 
 ## 5.10 `business_settings` and `audit_logs`
 
-- `business_settings` — singleton (`id = 1` enforced by CHECK): `shop_name`, `address`, `phone`, `email`, per-weekday `hours_*`, `timezone`, `currency`, `receipt_footer`, `updated_at`. The `Settings` model exists but nothing reads this table; the landing page shows no address/hours/contact (FR-103) and pricing still uses constants instead of settings.
+- `business_settings` — singleton (`id = 1` enforced by CHECK): `shop_name`, `address`, `phone`, `email`, per-weekday `hours_*`, `timezone`, `currency`, `receipt_footer`, `updated_at`. Maintainable via `/api/settings` + the Settings page (nested `hours` payloads are flattened to `hours_<day>` columns on update — fixed after an initial silent-drop bug). The public site still doesn't display address/hours/contact from this table (FR-103); pricing constants (`MIN_KG` default, rush surcharge) remain in code rather than settings.
 - `audit_logs(id BIGINT PK, user_id FK → users ON DELETE SET NULL, action, entity_type, entity_id, old_values JSON, new_values JSON, ip_address, user_agent, created_at)` + `AuditLog` model (`log`, `list`, `getByEntity`, …). **No code writes audit logs today** — `changed_by`/history columns carry the attribution load. Wire `AuditLog.log` into mutations or drop the claim that an audit trail beyond status history exists.
 
 ## 5.11 Data rules and known caveats
 
 - **Money** is `DECIMAL` everywhere; API returns numbers rounded to two decimals.
-- **Status** is linear: `received → washing → ready → claimed`; DB enum mirrors the app constant. Claimed ⇒ `paid = 1` and `claimed_at` set.
+- **Status** is linear: `received → washing → ready → claimed`; DB enum mirrors the app constant. Claiming requires full payment coverage (pay-before-release) and sets `claimed_at`; it no longer fabricates `paid = 1`.
 - **Price snapshots:** `orders.base_price/addon_total/rush_fee/total` and `order_addons.price_at_time` freeze amounts at order time. Catalog edits must never recompute old orders.
 - **Claim-number generation** uses `COUNT(*)` of today’s prefix + 1 — concurrent inserts can collide; the unique index rejects with `409`. No retry/sequence yet (FR-115).
 - **Claim prefix date** uses server UTC (`toISOString()`) while reports use Asia/Manila — known midnight-boundary caveat.
 - **Deletion:** deleting an order cascades to `order_addons`/`order_status_history`; `payments`, `services`, and `users` references RESTRICT deletion; customer deletion SET NULLs `orders.customer_id` (walk-in snapshot fields survive).
-- **Dormant tables:** `payments` (unrouted), `customers` (model only), `business_settings`/`audit_logs` (models unused) — see §5.1. Do not report these as features until routes/UI exist.
-- **Suspect code to verify:** `Order.createOrder`/`recordPayment` use the raw `conn.execute()` result as the insert ID instead of unpacking `[OkPacket, fields]` — live authenticated create must be re-tested end-to-end before trusting persistence (the Playwright create assertion is too weak to prove it).
+- **Dormant tables:** only `audit_logs` remains unwired (no writes). `payments`, `customers`, and `business_settings` are all routed and used (see §5.1).
+- **Resolved:** the `conn.execute()` insert-ID handling in `Order.createOrder`/`recordPayment` now unpacks `[result, fields]` and was live-verified (create-with-add-ons `201`, partial/overpay/full payment flow with rollback).
 
 ## 5.12 Migration approach
 

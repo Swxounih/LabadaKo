@@ -33,8 +33,8 @@ This directory is the single source of truth for how LabadaKo is designed, built
 
 - **Application state:** working single-shop POS for order intake, status updates, payment marking, reports, and public tracking.
 - **Data model:** normalized v2 with 13 tables (`database/schema_v2.sql`) — auth/RBAC, customers, catalog, orders, payments, settings, audit. Some tables are not yet wired to routes/UI (see [05-database-design.md](05-database-design.md) §5.1). See [05-database-design.md](05-database-design.md).
-- **Security:** session authentication is implemented (login guards staff pages/APIs), but authorization enforcement (403s), idle-session expiry, and login rate-limiting are still missing. See [07-authentication-authorization.md](07-authentication-authorization.md).
-- **Automated tests:** a Playwright auth-flow suite exists (last run passed 2026-12-11, with weak create-order assertions); no backend unit/API tests, no CI. ESLint and a (stale — rebuild needed) production build round out the gates. See [10-testing-documentation.md](10-testing-documentation.md).
+- **Security:** session authentication implemented; OWNER-only routes (employees/settings) return `403` to staff. Still missing: reports role decision/enforcement, idle-session expiry, login rate-limiting. See [07-authentication-authorization.md](07-authentication-authorization.md).
+- **Automated tests:** pricing unit tests (10 passing) + a Playwright auth-flow suite (last run passed 2026-12-11, weak create assertions); no API/component tests, no CI. ESLint clean (1 warning) and production build re-verified 2026-12-11. See [10-testing-documentation.md](10-testing-documentation.md).
 - **Progress:** computed in [MVP-CHECKLIST.md](MVP-CHECKLIST.md).
 
 ## Maintenance rules

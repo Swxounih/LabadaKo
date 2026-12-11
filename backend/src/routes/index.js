@@ -3,12 +3,16 @@
  * Mounts all API route modules with auth protection
  */
 const express = require('express');
-const { requireAuth } = require('../middleware/auth');
+const { requireAuth, requireRole } = require('../middleware/auth');
 const authRoutes = require('./authRoutes');
 const catalogRoutes = require('./catalogRoutes');
 const orderRoutes = require('./orderRoutes');
 const trackRoutes = require('./trackRoutes');
 const reportRoutes = require('./reportRoutes');
+const customerRoutes = require('./customerRoutes');
+const employeeRoutes = require('./employeeRoutes');
+const serviceRoutes = require('./serviceRoutes');
+const settingsRoutes = require('./settingsRoutes');
 const { notFoundHandler } = require('../middleware/errorHandler');
 
 function createApiRouter() {
@@ -24,12 +28,16 @@ function createApiRouter() {
   protectedRouter.use(requireAuth);
 
   // Staff routes - all authenticated users
-  protectedRouter.use('/orders', orderRoutes);    // /api/orders/*
+  protectedRouter.use('/orders', orderRoutes);       // /api/orders/*
+  protectedRouter.use('/customers', customerRoutes); // /api/customers/*
+  protectedRouter.use('/reports', reportRoutes);     // /api/reports/*
 
-  // Owner-only routes (reports)
-  // protectedRouter.use('/reports', requireRole('OWNER'), reportRoutes);
-  // For now, allow all authenticated users to view reports
-  protectedRouter.use('/reports', reportRoutes);  // /api/reports/*
+  // Owner-only routes: employee management and business settings.
+  // (Services/add-ons management stays available to all authenticated staff,
+  // matching the sidebar; reports remain all-staff pending a business decision.)
+  protectedRouter.use('/employees', requireRole('OWNER'), employeeRoutes); // /api/employees/*
+  protectedRouter.use('/settings', requireRole('OWNER'), settingsRoutes);  // /api/settings/*
+  protectedRouter.use('/services', serviceRoutes);   // /api/services/*, /api/addons/*
 
   router.use('/', protectedRouter);
 

@@ -6,21 +6,31 @@ import {
   LayoutDashboard,
   Pin,
   PinOff,
-  Search,
   Store,
+  Users,
+  Settings,
+  Package,
+  UserCog,
   X,
 } from 'lucide-react';
-import { cn } from '../../utils';
+import { cn, lockScroll, unlockScroll } from '../../utils';
 import { Logo } from '../ui';
+import { useAuth } from '../../hooks/useAuth';
 
 const primaryNav = [
   { to: '/dashboard', label: 'Dashboard', icon: LayoutDashboard },
   { to: '/orders', label: 'Orders', icon: ClipboardList },
   { to: '/reports', label: 'Reports', icon: BarChart3 },
+  { to: '/customers', label: 'Customers', icon: Users },
+  { to: '/services', label: 'Services', icon: Package },
+];
+
+const ownerNav = [
+  { to: '/employees', label: 'Employees', icon: UserCog },
+  { to: '/settings', label: 'Settings', icon: Settings },
 ];
 
 const secondaryNav = [
-  { href: '/track', label: 'Track an order', icon: Search, external: true },
   { to: '/', label: 'Public site', icon: Store },
 ];
 
@@ -100,6 +110,9 @@ function SecondaryLink({ item, expanded, onNavigate }) {
 }
 
 function SidebarContents({ expanded, pinned, onTogglePin, onNavigate, mobile = false }) {
+  const { user } = useAuth();
+  const isOwner = user?.roleName === 'OWNER';
+
   return (
     <>
       <div className={cn('flex h-16 shrink-0 items-center border-b border-white/[0.08] px-4', expanded ? 'justify-between' : 'justify-center')}>
@@ -120,6 +133,9 @@ function SidebarContents({ expanded, pinned, onTogglePin, onNavigate, mobile = f
 
       <nav className="flex-1 space-y-1 overflow-y-auto overflow-x-hidden px-3 py-4" aria-label="Main">
         {primaryNav.map((item) => (
+          <NavItem key={item.to} item={item} expanded={expanded} onNavigate={onNavigate} />
+        ))}
+        {isOwner && ownerNav.map((item) => (
           <NavItem key={item.to} item={item} expanded={expanded} onNavigate={onNavigate} />
         ))}
       </nav>
@@ -162,24 +178,28 @@ export function Sidebar({ pinned, onTogglePin, mobileOpen, onMobileClose }) {
 
   const expanded = pinned || hovered || focused;
 
+  const onMobileCloseRef = useRef(onMobileClose);
+  useEffect(() => {
+    onMobileCloseRef.current = onMobileClose;
+  });
+
   useEffect(() => {
     if (!mobileOpen) return;
 
-    const previousOverflow = document.body.style.overflow;
-    document.body.style.overflow = 'hidden';
+    lockScroll();
     const timer = setTimeout(() => closeRef.current?.focus(), 0);
 
     const onKeyDown = (event) => {
-      if (event.key === 'Escape') onMobileClose();
+      if (event.key === 'Escape') onMobileCloseRef.current?.();
     };
     document.addEventListener('keydown', onKeyDown);
 
     return () => {
       clearTimeout(timer);
-      document.body.style.overflow = previousOverflow;
+      unlockScroll();
       document.removeEventListener('keydown', onKeyDown);
     };
-  }, [mobileOpen, onMobileClose]);
+  }, [mobileOpen]);
 
   return (
     <>

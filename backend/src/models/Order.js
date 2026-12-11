@@ -7,6 +7,7 @@ const { query, queryOne, insert, execute, transaction } = require('../config/dat
 const { computePrice, generateClaimNo, round2 } = require('../utils/pricing');
 const { daysBetween, toLocalDate, getLocalToday, addDays, DEFAULT_TZ_OFFSET_HOURS } = require('../utils/dates');
 const Service = require('./Service');
+const { badRequest } = require('../middleware/errorHandler');
 
 const ORDER_COLUMNS = `
   o.id, o.claim_no, o.customer_id, o.walkin_given_name, o.walkin_middle_name, o.walkin_surname, o.walkin_phone,
@@ -121,24 +122,48 @@ async function createOrder(orderData) {
     addonIds = [],
     paid = false,
     notes = '',
+    initialPayment = null,
   } = orderData;
 
   // Validate service exists and get current price
   const service = await Service.getServiceById(serviceId);
-  if (!service) throw new Error('Service not found');
-  if (!service.active) throw new Error('Service is not active');
+  if (!service) throw badRequest('Service not found');
+  if (!service.active) throw badRequest('Service is not active');
 
   // Validate addons and get current prices
   const addons = await Service.getAddonsByIds(addonIds);
   const activeAddons = addons.filter(a => a.active);
+  if (activeAddons.length !== (addonIds?.length || 0)) {
+    throw badRequest('Unknown or inactive add-on');
+  }
 
-  // Compute price using current service/addon prices
+  // Compute price using current DB service/addon prices
   const price = computePrice({
     weightKg,
-    serviceType: service.code,
+    ratePerKg: service.pricePerKg,
+    minKg: service.minKg,
     rush,
     addons: activeAddons.map(a => ({ code: a.code, price: a.price, type: a.type })),
   });
+
+  // Upfront payment collected at intake: applied amount is capped at the
+  // order total; any excess tendered becomes change due (server-computed).
+  let initialPaymentRow = null;
+  if (initialPayment) {
+    const tendered = round2(Number(initialPayment.tenderedAmount));
+    if (tendered < price.total) {
+      // No partial upfront payments: tendered must cover the total (excess = change)
+      throw badRequest('Amount received must cover the order total for upfront payment');
+    }
+    const applied = price.total;
+    initialPaymentRow = {
+      amount: applied,
+      tenderedAmount: tendered,
+      changeDue: round2(tendered - applied),
+      method: initialPayment.method,
+      reference: initialPayment.reference || null,
+    };
+  }
 
   // Generate claim number
   const sequence = await getNextClaimSequence();
@@ -148,7 +173,7 @@ async function createOrder(orderData) {
 
   return transaction(async (conn) => {
     // Insert order with price snapshots
-    const orderId = await conn.execute(
+    const [result] = await conn.execute(
       `INSERT INTO orders (
         claim_no, customer_id, walkin_given_name, walkin_middle_name, walkin_surname, walkin_phone,
         service_id, user_id, weight_kg, rush,
@@ -169,11 +194,12 @@ async function createOrder(orderData) {
         price.addonTotal,
         price.rushFee,
         price.total,
-        paid ? 1 : 0,
+        initialPaymentRow ? (initialPaymentRow.amount >= price.total ? 1 : 0) : paid ? 1 : 0,
         notes || '',
         createdAt,
       ]
     );
+    const orderId = result.insertId;
 
     // Insert order_addons with price snapshots
     for (const addon of activeAddons) {
@@ -189,6 +215,23 @@ async function createOrder(orderData) {
       'INSERT INTO order_status_history (order_id, status, changed_by, changed_at) VALUES (?, ?, ?, ?)',
       [orderId, 'received', userId, createdAt]
     );
+
+    // Record the upfront payment in the same transaction
+    if (initialPaymentRow) {
+      await conn.execute(
+        `INSERT INTO payments (order_id, amount, tendered_amount, change_due, method, reference, received_by)
+         VALUES (?, ?, ?, ?, ?, ?, ?)`,
+        [
+          orderId,
+          initialPaymentRow.amount,
+          initialPaymentRow.tenderedAmount,
+          initialPaymentRow.changeDue,
+          initialPaymentRow.method,
+          initialPaymentRow.reference,
+          userId,
+        ]
+      );
+    }
 
     // Return full order
     const [row] = await conn.query(
@@ -236,14 +279,36 @@ async function findByClaimNo(claimNo) {
 /**
  * Build reusable WHERE clauses for order filters (excludes status)
  */
-function buildFilterClauses({ q, serviceId, customerId, paid, rush, userId } = {}) {
+const DATE_RE = /^\d{4}-\d{2}-\d{2}$/;
+
+function buildFilterClauses({ q, serviceId, customerId, paid, rush, userId, from, to } = {}) {
   const clauses = [];
   const params = [];
 
   if (q) {
     const term = `%${q}%`;
-    clauses.push('(o.claim_no LIKE ? OR c.given_name LIKE ? OR c.surname LIKE ? OR o.walkin_given_name LIKE ? OR o.walkin_surname LIKE ? OR o.walkin_phone LIKE ? OR c.phone LIKE ?)');
+    const fields = [
+      'o.claim_no LIKE ?',
+      'c.given_name LIKE ?',
+      'c.middle_name LIKE ?',
+      'c.surname LIKE ?',
+      'o.walkin_given_name LIKE ?',
+      'o.walkin_middle_name LIKE ?',
+      'o.walkin_surname LIKE ?',
+    ];
     params.push(term, term, term, term, term, term, term);
+
+    // Phones are stored digits-only; match the query's digits against them
+    // (only when the query actually contains digits, so name searches
+    // don't broaden into phone matches).
+    const digits = String(q).replace(/\D/g, '');
+    if (digits) {
+      fields.push('o.walkin_phone LIKE ?', 'c.phone LIKE ?');
+      const phoneTerm = `%${digits}%`;
+      params.push(phoneTerm, phoneTerm);
+    }
+
+    clauses.push(`(${fields.join(' OR ')})`);
   }
 
   if (serviceId) {
@@ -273,6 +338,21 @@ function buildFilterClauses({ q, serviceId, customerId, paid, rush, userId } = {
     params.push(userId);
   }
 
+  // Inclusive shop-date range on creation date (YYYY-MM-DD), same
+  // DATE(created_at) convention as findBetween / reports ranges.
+  const validFrom = typeof from === 'string' && DATE_RE.test(from) ? from : null;
+  const validTo = typeof to === 'string' && DATE_RE.test(to) ? to : null;
+  if (validFrom && validTo) {
+    clauses.push('DATE(o.created_at) BETWEEN ? AND ?');
+    params.push(validFrom, validTo);
+  } else if (validFrom) {
+    clauses.push('DATE(o.created_at) >= ?');
+    params.push(validFrom);
+  } else if (validTo) {
+    clauses.push('DATE(o.created_at) <= ?');
+    params.push(validTo);
+  }
+
   return {
     sql: clauses.length ? ` AND ${clauses.join(' AND ')}` : '',
     params,
@@ -283,21 +363,28 @@ function buildFilterClauses({ q, serviceId, customerId, paid, rush, userId } = {
  * List orders with filters, pagination, and status counts
  */
 async function listOrders({
-  status, q, serviceId, customerId, paid, rush, userId,
+  status, q, serviceId, customerId, paid, rush, userId, from, to,
   sort = 'newest', page = 1, limit = 50
 } = {}) {
-  const base = buildFilterClauses({ q, serviceId, customerId, paid, rush, userId });
+  const base = buildFilterClauses({ q, serviceId, customerId, paid, rush, userId, from, to });
 
   let where = `WHERE 1=1${base.sql}`;
   const params = [...base.params];
 
-  if (status) {
+  // 'active' is a pseudo-status for the shop-floor default view: every
+  // order not yet claimed. 'all' (or absent) means no status filter.
+  if (status === 'active') {
+    where += ` AND o.status IN ('received', 'washing', 'ready')`;
+  } else if (status && status !== 'all') {
     where += ' AND o.status = ?';
     params.push(status);
   }
 
-  // Total count
-  const countRow = await queryOne(`SELECT COUNT(*) AS total FROM orders o ${where}`, params);
+  // Total count (needs the customers join: the q clause references c.* columns)
+  const countRow = await queryOne(
+    `SELECT COUNT(*) AS total FROM orders o LEFT JOIN customers c ON o.customer_id = c.id ${where}`,
+    params
+  );
   const total = Number(countRow?.total || 0);
 
   // Status counts (respect search/filters but not status tab)
@@ -308,19 +395,30 @@ async function listOrders({
     base.params
   );
 
-  const counts = { all: 0, received: 0, washing: 0, ready: 0, claimed: 0 };
+  const counts = { all: 0, active: 0, received: 0, washing: 0, ready: 0, claimed: 0 };
   for (const row of countRows) {
     const value = Number(row.count);
     counts[row.status] = value;
     counts.all += value;
+    if (row.status !== 'claimed') counts.active += value;
   }
 
+  // All view (no status filter) + newest sort: open rush orders float to
+  // the top. Claimed rush orders keep chronological position, and explicit
+  // sorts / status tabs keep their pure meanings.
+  const rushFirst = !status || status === 'all' ? "(o.rush = 1 AND o.status <> 'claimed') DESC, " : '';
+  // Priority (shop-floor default): ready-for-pickup longest-waiting first,
+  // then other open rush orders, then the rest oldest-first (FIFO).
+  const prioritySql =
+    "CASE WHEN o.status = 'ready' THEN 0 " +
+    "WHEN o.rush = 1 AND o.status <> 'claimed' THEN 1 ELSE 2 END, " +
+    'COALESCE(o.ready_at, o.created_at) ASC, o.id ASC';
   const sortSql = {
-    newest: 'o.id DESC',
+    priority: prioritySql,
+    newest: `${rushFirst}o.id DESC`,
     oldest: 'o.id ASC',
-    total: 'o.total DESC, o.id DESC',
     waiting: 'COALESCE(o.ready_at, o.created_at) ASC, o.id ASC',
-  }[sort] || 'o.id DESC';
+  }[sort] || `${rushFirst}o.id DESC`;
 
   const rows = await query(
     `SELECT ${ORDER_COLUMNS} FROM orders o
@@ -401,7 +499,9 @@ async function updateStatus(id, status, changedBy) {
     sql += ', ready_at = ?';
     params.push(now);
   } else if (status === 'claimed') {
-    sql += ', claimed_at = ?, paid = 1';
+    // paid is derived from recorded payments only (pay-before-release gate
+    // in orderService); claiming no longer fabricates a paid flag.
+    sql += ', claimed_at = ?';
     params.push(now);
   }
 
@@ -434,15 +534,18 @@ async function markPaid(id) {
  * Record a payment
  */
 async function recordPayment(paymentData) {
-  const { orderId, amount, method, reference, receivedBy, notes } = paymentData;
+  const { orderId, amount, tenderedAmount, method, reference, receivedBy, notes } = paymentData;
+  const tendered = tenderedAmount === undefined || tenderedAmount === null ? null : round2(Number(tenderedAmount));
+  const changeDue = tendered === null ? null : round2(tendered - Number(amount));
 
   return transaction(async (conn) => {
     // Insert payment
-    const paymentId = await conn.execute(
-      `INSERT INTO payments (order_id, amount, method, reference, received_by, notes)
-       VALUES (?, ?, ?, ?, ?, ?)`,
-      [orderId, amount, method, reference || null, receivedBy, notes || null]
+    const [result] = await conn.execute(
+      `INSERT INTO payments (order_id, amount, tendered_amount, change_due, method, reference, received_by, notes)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
+      [orderId, amount, tendered, changeDue, method, reference || null, receivedBy, notes || null]
     );
+    const paymentId = result.insertId;
 
     // Check if order should be marked paid
     const [paidRow] = await conn.query(
@@ -453,6 +556,11 @@ async function recordPayment(paymentData) {
     );
     const paidTotal = parseFloat(paidRow[0]?.paid_total || 0);
     const orderTotal = parseFloat(paidRow[0]?.total || 0);
+
+    if (paidTotal > orderTotal + 0.005) {
+      // Throwing rolls back the whole transaction, including the insert above.
+      throw badRequest('Payment exceeds the remaining balance');
+    }
 
     if (paidTotal >= orderTotal) {
       await conn.execute('UPDATE orders SET paid = 1 WHERE id = ?', [orderId]);
@@ -485,6 +593,8 @@ async function getOrderPayments(orderId) {
     id: r.id,
     orderId: r.order_id,
     amount: parseFloat(r.amount),
+    tenderedAmount: r.tendered_amount === null || r.tendered_amount === undefined ? null : parseFloat(r.tendered_amount),
+    changeDue: r.change_due === null || r.change_due === undefined ? null : parseFloat(r.change_due),
     method: r.method,
     reference: r.reference,
     receivedBy: r.received_by ? {

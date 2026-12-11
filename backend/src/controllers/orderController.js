@@ -3,6 +3,7 @@
  * Handles order management endpoints with normalized schema
  */
 const { createOrderService } = require('../services/orderService');
+const { streamOrderEvents } = require('../realtime/orderEvents');
 
 const orderService = createOrderService();
 
@@ -10,11 +11,13 @@ module.exports = {
   /**
    * GET /api/orders
    * List orders with optional search and status filter
-   * Query params: q (search), status, serviceId, customerId, paid, rush, userId, sort, page, limit
+   * Query params: q (search), status ('active' | 'all' | a status), serviceId,
+   * customerId, paid, rush, userId, from/to (YYYY-MM-DD, inclusive, on created_at),
+   * sort (priority | newest | oldest | waiting), page, limit
    */
   async list(req, res, next) {
     try {
-      const { status, q, serviceId, customerId, paid, rush, userId, sort, page, limit } = req.query;
+      const { status, q, serviceId, customerId, paid, rush, userId, from, to, sort, page, limit } = req.query;
       const result = await orderService.list({
         status,
         q,
@@ -23,6 +26,8 @@ module.exports = {
         paid,
         rush,
         userId: userId ? parseInt(userId, 10) : undefined,
+        from,
+        to,
         sort: sort || 'newest',
         page: page ? parseInt(page, 10) : 1,
         limit: limit ? parseInt(limit, 10) : 50,
@@ -37,7 +42,8 @@ module.exports = {
    * POST /api/orders
    * Create a new order
    * Body: customerId, walkinGivenName, walkinMiddleName, walkinSurname, walkinPhone,
-   *       serviceId, userId, weightKg, rush, addonIds[], paid, notes
+   *       serviceId, userId, weightKg, rush, addonIds[], paid, notes,
+   *       initialPayment { tenderedAmount, method, reference } (optional upfront payment)
    */
   async create(req, res, next) {
     try {
@@ -57,6 +63,20 @@ module.exports = {
       const id = req.params.idNum;
       const order = await orderService.getById(id);
       res.json(order);
+    } catch (err) {
+      next(err);
+    }
+  },
+
+  /**
+   * GET /api/orders/:id/events (SSE)
+   * Stream live status/payment updates for one order to a signed-in client.
+   */
+  async streamStatus(req, res, next) {
+    try {
+      const id = req.params.idNum;
+      const order = await orderService.getById(id);
+      streamOrderEvents(req, res, order.id, order);
     } catch (err) {
       next(err);
     }
@@ -89,12 +109,14 @@ module.exports = {
   /**
    * POST /api/orders/:id/payments
    * Record a payment for an order
-   * Body: amount, method, reference, receivedBy, notes
+   * Body: amount, method, tenderedAmount (cash handed over), reference, notes
+   * receivedBy is taken from the session user, not the body.
    */
   async recordPayment(req, res, next) {
     try {
       const orderId = req.params.idNum;
-      const { amount, method, reference, receivedBy, notes } = req.body;
+      const { amount, method, tenderedAmount, reference, notes } = req.body;
+      const receivedBy = req.user?.id || req.body.receivedBy;
 
       if (!amount || amount <= 0) {
         return next({ message: 'Amount must be greater than 0', statusCode: 400 });
@@ -110,6 +132,7 @@ module.exports = {
         orderId,
         amount,
         method,
+        tenderedAmount,
         reference,
         receivedBy,
         notes,
