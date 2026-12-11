@@ -90,6 +90,23 @@ export function OrderDetailDrawer({ order, open, onClose, onChanged }) {
     /* eslint-enable react-hooks/set-state-in-effect */
   }, [detail?.id, detail?.total, detail?.paidAmount]);
 
+  // Live updates: while open, refetch this order whenever the server
+  // publishes a status/payment change for it (another terminal may be acting)
+  useEffect(() => {
+    if (!open || !detail?.id) return;
+    const source = new EventSource(`/api/orders/${detail.id}/events`);
+    const onMessage = () => {
+      ordersApi
+        .get(detail.id)
+        .then((fresh) => setDetail(normalizeOrder(fresh)))
+        .catch(() => {
+          // Transient fetch failures self-heal on the next event/refetch
+        });
+    };
+    source.addEventListener('order-status', onMessage);
+    return () => source.close();
+  }, [open, detail?.id]);
+
   useEffect(() => {
     const clear = () => document.body.classList.remove('printing');
     window.addEventListener('afterprint', clear);

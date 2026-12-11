@@ -7,6 +7,7 @@ const Order = require('../models/Order');
 const { STATUSES, isValidTransition } = require('../utils/status');
 const { badRequest, notFound } = require('../middleware/errorHandler');
 const { round2 } = require('../utils/pricing');
+const { publishOrder } = require('../realtime/orderEvents');
 
 const PAYMENT_METHODS = ['cash', 'ewallet', 'bank_transfer', 'card', 'other'];
 
@@ -172,7 +173,9 @@ function createOrderService() {
       }
 
       const updatedOrder = await Order.updateStatus(id, status, changedBy);
-      return withDetails(updatedOrder);
+      const detailed = await withDetails(updatedOrder);
+      publishOrder(detailed);
+      return detailed;
     },
 
     /**
@@ -228,7 +231,9 @@ function createOrderService() {
         notes,
       });
       const updatedOrder = await Order.findById(orderId);
-      return { order: await withDetails(updatedOrder), payment };
+      const detailed = await withDetails(updatedOrder);
+      publishOrder(detailed);
+      return { order: detailed, payment };
     },
 
     /**

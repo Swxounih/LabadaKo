@@ -3,6 +3,7 @@
  * Handles order management endpoints with normalized schema
  */
 const { createOrderService } = require('../services/orderService');
+const { streamOrderEvents } = require('../realtime/orderEvents');
 
 const orderService = createOrderService();
 
@@ -58,6 +59,20 @@ module.exports = {
       const id = req.params.idNum;
       const order = await orderService.getById(id);
       res.json(order);
+    } catch (err) {
+      next(err);
+    }
+  },
+
+  /**
+   * GET /api/orders/:id/events (SSE)
+   * Stream live status/payment updates for one order to a signed-in client.
+   */
+  async streamStatus(req, res, next) {
+    try {
+      const id = req.params.idNum;
+      const order = await orderService.getById(id);
+      streamOrderEvents(req, res, order.id, order);
     } catch (err) {
       next(err);
     }

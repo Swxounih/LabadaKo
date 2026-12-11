@@ -23,6 +23,9 @@ router.get('/stats', orderController.stats);
 // GET /api/orders/:id - Get order detail
 router.get('/:id', validateId(), orderController.detail);
 
+// GET /api/orders/:id/events - Live status/payment updates (SSE)
+router.get('/:id/events', validateId(), orderController.streamStatus);
+
 // PATCH /api/orders/:id/status - Advance order status
 router.patch('/:id/status', validateId(), requireJsonObject, orderController.updateStatus);
 

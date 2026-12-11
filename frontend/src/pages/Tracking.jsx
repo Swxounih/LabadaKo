@@ -31,6 +31,7 @@ export function Tracking() {
   const [submitted, setSubmitted] = useState(Boolean(initialClaim));
   const inputRef = useRef(null);
   const didInitialLookup = useRef(false);
+  const [liveStatus, setLiveStatus] = useState(null);
 
   const lookup = useCallback((claim) => trackApi.lookup(String(claim).trim().toUpperCase()), []);
   const { data: order, loading, error, execute } = useApi(lookup, { immediate: false });
@@ -40,6 +41,24 @@ export function Tracking() {
     didInitialLookup.current = true;
     execute(initialClaim);
   }, [execute, initialClaim]);
+
+  // Live status: subscribe to SSE while the looked-up order is not claimed yet.
+  // The browser auto-reconnects on drops; we close on claimed/unmount/new lookup.
+  useEffect(() => {
+    if (!order?.claimNo || order.status === 'claimed') return;
+    const source = new EventSource(`/api/track/${encodeURIComponent(order.claimNo)}/events`);
+    const onMessage = (event) => {
+      try {
+        const payload = JSON.parse(event.data);
+        setLiveStatus(payload);
+        if (payload.status === 'claimed') source.close();
+      } catch {
+        // Ignore malformed frames; the next update will resync the UI
+      }
+    };
+    source.addEventListener('order-status', onMessage);
+    return () => source.close();
+  }, [order?.claimNo, order?.status]);
 
   const handleSubmit = (event) => {
     event.preventDefault();
@@ -61,8 +80,12 @@ export function Tracking() {
     inputRef.current?.focus();
   };
 
-  const stepIndex = order ? STATUS_ORDER.indexOf(order.status) : -1;
-  const historyByStatus = new Map((order?.history || []).map((entry) => [entry.status, entry]));
+  // Live SSE payloads merge over the lookup snapshot (guarded by claimNo so
+  // a previous lookup's payload never leaks into a new one)
+  const displayOrder =
+    order && liveStatus && liveStatus.claimNo === order.claimNo ? { ...order, ...liveStatus } : order;
+  const stepIndex = displayOrder ? STATUS_ORDER.indexOf(displayOrder.status) : -1;
+  const historyByStatus = new Map((displayOrder?.history || []).map((entry) => [entry.status, entry]));
 
   return (
       <div className="mx-auto max-w-2xl">
@@ -157,20 +180,26 @@ export function Tracking() {
                 <div className="flex flex-wrap items-start justify-between gap-3">
                   <div>
                     <p className="text-[12.5px] text-muted">
-                      Hello, <span className="font-medium text-ink">{order.customerName}</span>
+                      Hello, <span className="font-medium text-ink">{displayOrder.customerName}</span>
                     </p>
-                    <p className="mt-0.5 font-mono text-[20px] font-medium tracking-wide text-ink">{order.claimNo}</p>
+                    <p className="mt-0.5 font-mono text-[20px] font-medium tracking-wide text-ink">{displayOrder.claimNo}</p>
                   </div>
-                  <StatusBadge status={order.status} className="px-3 py-1.5 text-[12.5px]" />
+                  <StatusBadge status={displayOrder.status} className="px-3 py-1.5 text-[12.5px]" />
                 </div>
-                <p className="mt-3 text-[13.5px] leading-relaxed text-ink-2">{MESSAGES[order.status]}</p>
+                <p className="mt-3 text-[13.5px] leading-relaxed text-ink-2">{MESSAGES[displayOrder.status]}</p>
+                {liveStatus && displayOrder.status !== 'claimed' && (
+                  <p className="mt-2 flex items-center gap-1.5 text-[11.5px] font-medium text-ready" role="status">
+                    <span className="h-1.5 w-1.5 animate-pulse rounded-full bg-ready" aria-hidden="true" />
+                    Live — this page updates itself as your order moves.
+                  </p>
+                )}
               </div>
 
               <div className="px-5 py-5 sm:px-6">
                 <ol className="grid grid-cols-4" aria-label="Order progress">
                   {STATUS_ORDER.map((key, index) => {
-                    const current = index === stepIndex && order.status !== 'claimed';
-                    const done = index < stepIndex || order.status === 'claimed';
+                    const current = index === stepIndex && displayOrder.status !== 'claimed';
+                    const done = index < stepIndex || displayOrder.status === 'claimed';
                     const entry = historyByStatus.get(key);
 
                     return (
@@ -221,7 +250,7 @@ export function Tracking() {
                     </span>
                     <div className="min-w-0">
                       <dt className="text-[11.5px] text-muted">Service</dt>
-                      <dd className="truncate text-[13.5px] font-medium text-ink">{order.serviceType}</dd>
+                      <dd className="truncate text-[13.5px] font-medium text-ink">{displayOrder.serviceType}</dd>
                     </div>
                   </div>
                   <div className="flex items-center gap-3">
@@ -230,7 +259,7 @@ export function Tracking() {
                     </span>
                     <div>
                       <dt className="text-[11.5px] text-muted">Weight</dt>
-                      <dd className="text-[13.5px] font-medium text-ink">{formatWeight(order.weightKg)}</dd>
+                      <dd className="text-[13.5px] font-medium text-ink">{formatWeight(displayOrder.weightKg)}</dd>
                     </div>
                   </div>
                   <div className="flex items-center gap-3">
@@ -240,9 +269,9 @@ export function Tracking() {
                     <div>
                       <dt className="text-[11.5px] text-muted">Amount</dt>
                       <dd className="flex items-center gap-2 text-[13.5px] font-medium text-ink">
-                        {formatPeso(order.total)}
-                        <span className={cn('text-[11.5px]', order.paid ? 'text-ready' : 'text-ticket')}>
-                          {order.paid ? 'Paid' : 'Pay on pickup'}
+                        {formatPeso(displayOrder.total)}
+                        <span className={cn('text-[11.5px]', displayOrder.paid ? 'text-ready' : 'text-ticket')}>
+                          {displayOrder.paid ? 'Paid' : 'Pay on pickup'}
                         </span>
                       </dd>
                     </div>
@@ -254,7 +283,7 @@ export function Tracking() {
                     <div>
                       <dt className="text-[11.5px] text-muted">Dropped off</dt>
                       <dd className="text-[13.5px] font-medium text-ink">
-                        {formatDate(order.createdAt, { hour: undefined, minute: undefined })}
+                        {formatDate(displayOrder.createdAt, { hour: undefined, minute: undefined })}
                       </dd>
                     </div>
                   </div>
