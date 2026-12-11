@@ -2,7 +2,7 @@ import { useEffect, useState } from 'react';
 import { useAuth } from '../../hooks/useAuth';
 import { Check, CircleAlert, CreditCard, Phone, Printer, Receipt, RotateCcw, User } from 'lucide-react';
 import { ordersApi } from '../../services/api';
-import { Button, Drawer, StatusBadge } from '../ui';
+import { Button, Drawer, Input, Select, StatusBadge } from '../ui';
 import { ClaimStub, StubPrintPortal } from './ClaimStub';
 import {
   STATUS,
@@ -26,6 +26,9 @@ export function OrderDetailDrawer({ order, open, onClose, onChanged }) {
   const [detail, setDetail] = useState(order);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState(null);
+  const [payAmount, setPayAmount] = useState('');
+  const [payMethod, setPayMethod] = useState('cash');
+  const [payReference, setPayReference] = useState('');
 
   // Helper to normalize order fields from both v1 and v2 formats
   const normalizeOrder = (o) => {
@@ -43,7 +46,10 @@ export function OrderDetailDrawer({ order, open, onClose, onChanged }) {
       rushFee: o.rushFee ?? o.rush_fee ?? 0,
       total: o.total ?? 0,
       paid: o.paid ?? false,
-      paidAmount: o.paidAmount ?? 0,
+      paidAmount:
+        o.paidAmount ??
+        (o.payments || []).reduce((sum, p) => sum + (Number(p.amount) || 0), 0),
+      payments: o.payments || [],
       rush: o.rush ?? false,
       weightKg: o.weightKg ?? 0,
       createdAt: o.createdAt ?? o.created_at,
@@ -103,18 +109,38 @@ export function OrderDetailDrawer({ order, open, onClose, onChanged }) {
   const advance = () => {
     const next = getNextStatus(detail.status);
     if (!next) return;
-    runAction(() => ordersApi.updateStatus(detail.id, next, user?.id ?? 1));
+    if (!user?.id) {
+      setError('You must be signed in to update this order.');
+      return;
+    }
+    runAction(() => ordersApi.updateStatus(detail.id, next, user.id));
   };
 
-  const markPaid = () => {
+  const recordPayment = () => {
+    if (!user?.id) {
+      setError('You must be signed in to record a payment.');
+      return;
+    }
     const normalized = normalizeOrder(detail);
     const remaining = Math.max(0, (normalized.total || 0) - (normalized.paidAmount || 0));
-    if (remaining <= 0) return;
-    runAction(() => ordersApi.recordPayment(detail.id, {
-      amount: remaining,
-      method: 'cash',
-      receivedBy: user?.id ?? 1,
-    }));
+    // Blank amount field means "pay the remaining balance in full"
+    const amount = payAmount.trim() === '' ? remaining : Number(payAmount);
+    if (!Number.isFinite(amount) || amount <= 0) {
+      setError('Enter an amount greater than 0.');
+      return;
+    }
+    if (amount > remaining) {
+      setError(`Amount exceeds the remaining balance of ${formatPeso(remaining)}.`);
+      return;
+    }
+    runAction(() =>
+      ordersApi.recordPayment(detail.id, {
+        amount,
+        method: payMethod,
+        reference: payReference.trim() || null,
+        receivedBy: user.id,
+      })
+    );
   };
 
   if (!detail) return null;
@@ -149,9 +175,9 @@ export function OrderDetailDrawer({ order, open, onClose, onChanged }) {
                 </Button>
               )}
               {!normalized.paid && (
-                <Button variant="secondary" onClick={markPaid} disabled={busy}>
+                <Button variant="secondary" onClick={recordPayment} loading={busy}>
                   <CreditCard className="h-4 w-4" aria-hidden="true" />
-                  Mark paid
+                  Record payment
                 </Button>
               )}
               <Button variant="outline" onClick={handlePrint}>
@@ -293,7 +319,84 @@ export function OrderDetailDrawer({ order, open, onClose, onChanged }) {
                 <dt className="text-[12px] font-semibold uppercase tracking-[0.1em] text-muted">Total</dt>
                 <dd className="tnum text-right font-display text-[19px] text-ink">{formatPeso(normalized.total)}</dd>
               </div>
+              <div className="flex items-center justify-between gap-4 px-4 py-2.5">
+                <dt className="text-muted">Paid amount</dt>
+                <dd className="tnum text-right text-ink">{formatPeso(normalized.paidAmount)}</dd>
+              </div>
+              <div className="flex items-center justify-between gap-4 px-4 py-2.5">
+                <dt className="text-muted">Balance</dt>
+                <dd className={cn('tnum text-right font-medium', normalized.paid ? 'text-ready' : 'text-ticket')}>
+                  {formatPeso(Math.max(0, normalized.total - normalized.paidAmount))}
+                </dd>
+              </div>
             </dl>
+          </section>
+
+          <section aria-labelledby="payments-heading">
+            <h3 id="payments-heading" className="mb-3 text-[12px] font-semibold uppercase tracking-[0.12em] text-muted">
+              Payments
+            </h3>
+            {normalized.payments?.length ? (
+              <ul className="divide-y divide-line rounded-panel border border-line bg-cloth px-4 text-[13px]">
+                {normalized.payments.map((p) => (
+                  <li key={p.id} className="flex items-center justify-between gap-3 py-2.5">
+                    <span>
+                      <span className="font-medium text-ink">{formatPeso(p.amount)}</span>
+                      <span className="text-muted"> · {p.method}</span>
+                      {p.reference && <span className="text-muted"> · {p.reference}</span>}
+                    </span>
+                    <span className="text-right text-[12px] text-muted">
+                      {p.receivedBy?.fullName || p.receivedBy?.username || ''}
+                      {p.createdAt ? ` · ${formatDate(p.createdAt, { hour: undefined, minute: undefined })}` : ''}
+                    </span>
+                  </li>
+                ))}
+              </ul>
+            ) : (
+              <p className="rounded-panel border border-line bg-cloth px-4 py-3 text-[13px] text-muted">
+                No payments recorded yet.
+              </p>
+            )}
+
+            {!normalized.paid && (
+              <div className="mt-3 grid gap-3 rounded-panel border border-line bg-cloth-2/50 px-4 py-3.5">
+                <div className="grid gap-3 sm:grid-cols-2">
+                  <Input
+                    label="Amount"
+                    name="payAmount"
+                    type="number"
+                    inputMode="decimal"
+                    value={payAmount}
+                    onChange={(e) => setPayAmount(e.target.value)}
+                    placeholder={formatPeso(Math.max(0, normalized.total - normalized.paidAmount))}
+                  />
+                  <Select
+                    label="Method"
+                    name="payMethod"
+                    value={payMethod}
+                    onChange={(e) => setPayMethod(e.target.value)}
+                    options={[
+                      { value: 'cash', label: 'Cash' },
+                      { value: 'ewallet', label: 'E-wallet' },
+                      { value: 'bank_transfer', label: 'Bank transfer' },
+                      { value: 'card', label: 'Card' },
+                      { value: 'other', label: 'Other' },
+                    ]}
+                  />
+                </div>
+                <Input
+                  label="Reference (optional)"
+                  name="payReference"
+                  value={payReference}
+                  onChange={(e) => setPayReference(e.target.value)}
+                  placeholder="Transaction / auth code"
+                />
+                <Button onClick={recordPayment} loading={busy} className="justify-self-start">
+                  <CreditCard className="h-4 w-4" aria-hidden="true" />
+                  Record payment
+                </Button>
+              </div>
+            )}
           </section>
 
           {normalized.notes && (

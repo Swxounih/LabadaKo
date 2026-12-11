@@ -51,31 +51,25 @@ function createPricingService() {
      */
     async quote({ weightKg, serviceType, rush = false, addons = [] } = {}) {
       try {
-        // Fetch current service price
+        // Fetch current service price from the catalog
         const service = await Service.getServiceByCode(serviceType);
         if (!service) throw new Error(`Service "${serviceType}" not found`);
         if (!service.active) throw new Error(`Service "${serviceType}" is not active`);
 
-        // Fetch addon prices
-        const addonCodes = (addons || []).map(a => a.code);
-        const addonModels = await Service.getAddonsByIds(
-          addonCodes.map(c => {
-            const found = addons.find(a => a.code === c);
-            return found; // We need IDs, but we have codes - need to fetch by code
-          })
-        );
-        // Better: fetch addons by codes
+        // Resolve add-ons by code (accepts legacy string codes or { code } objects)
         const activeAddons = [];
         for (const a of addons || []) {
-          const model = await Service.getAddonByCode(a.code);
-          if (model && model.active) {
-            activeAddons.push({ code: model.code, price: model.price, type: model.type });
-          }
+          const code = typeof a === 'string' ? a : a?.code;
+          if (!code) throw new Error('Each add-on must have a code');
+          const model = await Service.getAddonByCode(code);
+          if (!model || !model.active) throw new Error(`Unknown add-on: ${code}`);
+          activeAddons.push({ code: model.code, price: model.price, type: model.type });
         }
 
         return computePrice({
           weightKg,
-          serviceType: service.code,
+          ratePerKg: service.pricePerKg,
+          minKg: service.minKg,
           rush: !!rush,
           addons: activeAddons,
         });

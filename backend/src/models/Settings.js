@@ -58,7 +58,16 @@ async function updateSettings(updates) {
   const set = [];
   const params = [];
 
-  for (const [key, value] of Object.entries(updates)) {
+  // Accept nested { hours: { monday, ... } } payloads by flattening to columns
+  const flattened = { ...updates };
+  if (updates.hours && typeof updates.hours === 'object') {
+    for (const [day, hours] of Object.entries(updates.hours)) {
+      flattened[`hours_${day.toLowerCase()}`] = hours;
+    }
+    delete flattened.hours;
+  }
+
+  for (const [key, value] of Object.entries(flattened)) {
     const dbKey = key.replace(/([A-Z])/g, '_$1').toLowerCase();
     if (allowed.includes(dbKey)) {
       set.push(`${dbKey} = ?`);

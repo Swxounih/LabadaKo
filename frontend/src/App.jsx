@@ -27,6 +27,33 @@ function RequireAuth({ children }) {
 }
 
 /**
+ * RequireOwner Wrapper
+ * OWNER-only staff pages (employees, settings). Authenticated non-owners
+ * are redirected to the dashboard; the API enforces the same rule with 403.
+ */
+function RequireOwner({ children }) {
+  const { user, isAuthenticated, loading } = useAuth();
+
+  if (loading) {
+    return (
+      <div className="min-h-screen flex items-center justify-center bg-gray-50 dark:bg-gray-900">
+        <div className="animate-spin rounded-full h-12 w-12 border-4 border-primary-500 border-t-transparent" />
+      </div>
+    );
+  }
+
+  if (!isAuthenticated) {
+    return <Navigate to="/login" state={{ from: window.location.pathname }} replace />;
+  }
+
+  if (user?.roleName !== 'OWNER') {
+    return <Navigate to="/dashboard" replace />;
+  }
+
+  return children;
+}
+
+/**
  * PublicLayout Wrapper
  * For pages that don't need the AppShell
  */
@@ -60,9 +87,9 @@ function App() {
           <Route path="/orders" element={<Orders />} />
           <Route path="/reports" element={<Reports />} />
           <Route path="/customers" element={<Customers />} />
-          <Route path="/employees" element={<Employees />} />
+          <Route path="/employees" element={<RequireOwner><Employees /></RequireOwner>} />
           <Route path="/services" element={<Services />} />
-          <Route path="/settings" element={<Settings />} />
+          <Route path="/settings" element={<RequireOwner><Settings /></RequireOwner>} />
         </Route>
 
         {/* 404 fallback */}

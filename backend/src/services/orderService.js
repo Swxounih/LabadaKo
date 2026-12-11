@@ -6,6 +6,7 @@
 const Order = require('../models/Order');
 const { STATUSES, isValidTransition } = require('../utils/status');
 const { badRequest, notFound } = require('../middleware/errorHandler');
+const { round2 } = require('../utils/pricing');
 
 /**
  * Create order service
@@ -19,11 +20,13 @@ function createOrderService() {
    */
   async function withDetails(order) {
     if (!order) return null;
-    const [history, addons] = await Promise.all([
+    const [history, addons, payments] = await Promise.all([
       Order.getOrderStatusHistory(order.id),
       Order.getOrderAddons(order.id),
+      Order.getOrderPayments(order.id),
     ]);
-    return { ...order, history, addons };
+    const paidAmount = round2(payments.reduce((sum, p) => sum + (Number(p.amount) || 0), 0));
+    return { ...order, history, addons, payments, paidAmount };
   }
 
   return {

@@ -57,7 +57,7 @@ export function Settings() {
       });
       setInitialized(true);
     }
-  }, [data, initialized]);
+  }, [data, initialized, business.hours]);
 
   const saveAll = async () => {
     setBusy(true);

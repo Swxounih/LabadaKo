@@ -7,6 +7,7 @@ const { query, queryOne, insert, execute, transaction } = require('../config/dat
 const { computePrice, generateClaimNo, round2 } = require('../utils/pricing');
 const { daysBetween, toLocalDate, getLocalToday, addDays, DEFAULT_TZ_OFFSET_HOURS } = require('../utils/dates');
 const Service = require('./Service');
+const { badRequest } = require('../middleware/errorHandler');
 
 const ORDER_COLUMNS = `
   o.id, o.claim_no, o.customer_id, o.walkin_given_name, o.walkin_middle_name, o.walkin_surname, o.walkin_phone,
@@ -125,19 +126,23 @@ async function createOrder(orderData) {
 
   // Validate service exists and get current price
   const service = await Service.getServiceById(serviceId);
-  if (!service) throw new Error('Service not found');
-  if (!service.active) throw new Error('Service is not active');
+  if (!service) throw badRequest('Service not found');
+  if (!service.active) throw badRequest('Service is not active');
 
   // Validate addons and get current prices
   const addons = await Service.getAddonsByIds(addonIds);
   const activeAddons = addons.filter(a => a.active);
+  if (activeAddons.length !== (addonIds?.length || 0)) {
+    throw badRequest('Unknown or inactive add-on');
+  }
 
-  // Compute price using current service/addon prices
+  // Compute price using current DB service/addon prices
   const price = computePrice({
     weightKg,
-    serviceType: service.code,
+    ratePerKg: service.pricePerKg,
+    minKg: service.minKg,
     rush,
-    addons: activeAddons.map(a => a.code),
+    addons: activeAddons.map(a => ({ code: a.code, price: a.price, type: a.type })),
   });
 
   // Generate claim number
@@ -455,6 +460,11 @@ async function recordPayment(paymentData) {
     );
     const paidTotal = parseFloat(paidRow[0]?.paid_total || 0);
     const orderTotal = parseFloat(paidRow[0]?.total || 0);
+
+    if (paidTotal > orderTotal + 0.005) {
+      // Throwing rolls back the whole transaction, including the insert above.
+      throw badRequest('Payment exceeds the remaining balance');
+    }
 
     if (paidTotal >= orderTotal) {
       await conn.execute('UPDATE orders SET paid = 1 WHERE id = ?', [orderId]);
