@@ -1,6 +1,7 @@
 /**
- * Catalog Controller
+ * Catalog Controller v2
  * Handles reference data, price quotes, and change computation
+ * Uses database-backed services/addons
  */
 const { createPricingService } = require('../services/pricingService');
 
@@ -11,17 +12,21 @@ module.exports = {
    * GET /api/services
    * Get service catalog, add-ons, pricing rules, and statuses
    */
-  services(req, res) {
-    res.json(pricingService.getCatalog());
+  async services(req, res, next) {
+    try {
+      res.json(await pricingService.getCatalog());
+    } catch (err) {
+      next(err);
+    }
   },
 
   /**
    * POST /api/quote
    * Calculate price for given order parameters
    */
-  quote(req, res, next) {
+  async quote(req, res, next) {
     try {
-      res.json(pricingService.quote(req.body));
+      res.json(await pricingService.quote(req.body));
     } catch (err) {
       next(err);
     }
@@ -31,7 +36,7 @@ module.exports = {
    * POST /api/change
    * Calculate change for cash payment
    */
-  change(req, res, next) {
+  async change(req, res, next) {
     try {
       res.json(pricingService.change(req.body));
     } catch (err) {

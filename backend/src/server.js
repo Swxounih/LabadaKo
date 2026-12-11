@@ -5,6 +5,8 @@
 require('dotenv').config();
 const express = require('express');
 const cors = require('cors');
+const cookieParser = require('cookie-parser');
+const session = require('express-session');
 const path = require('path');
 const { testConnection } = require('./config/database');
 const { createApiRouter } = require('./routes');
@@ -12,6 +14,7 @@ const { errorHandler, notFound } = require('./middleware/errorHandler');
 
 const PORT = process.env.PORT || 3000;
 const FRONTEND_URL = process.env.FRONTEND_URL || 'http://localhost:5173';
+const SESSION_SECRET = process.env.SESSION_SECRET || 'dev-secret-change-in-production';
 
 /**
  * Create and configure Express application
@@ -28,8 +31,23 @@ async function createApp() {
     allowedHeaders: ['Content-Type', 'Authorization'],
   }));
 
+  app.use(cookieParser());
   app.use(express.json());
   app.use(express.urlencoded({ extended: true }));
+
+  // Session middleware (memory store for MVP, use Redis/DB in production)
+  app.use(session({
+    name: 'labadako.sid',
+    secret: SESSION_SECRET,
+    resave: false,
+    saveUninitialized: false,
+    cookie: {
+      httpOnly: true,
+      secure: process.env.NODE_ENV === 'production', // HTTPS only in production
+      sameSite: 'lax',
+      maxAge: 1000 * 60 * 60 * 8, // 8 hours
+    },
+  }));
 
   // Trust proxy for accurate IP addresses behind reverse proxy
   app.set('trust proxy', true);

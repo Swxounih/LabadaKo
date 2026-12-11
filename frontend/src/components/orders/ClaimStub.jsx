@@ -10,9 +10,22 @@ import {
 
 /**
  * ClaimStub — the physical ticket, on screen and on paper.
+ * Supports both v1 and v2 order formats.
  */
 export function ClaimStub({ order, className = '' }) {
   if (!order) return null;
+
+  // Normalize order fields
+  const customerName = order.customer?.fullName || order.customerName || 'Unknown Customer';
+  const phone = order.customer?.phone || order.phone || '';
+  const serviceCode = order.service?.code || order.serviceType || 'unknown';
+  const serviceName = order.service?.name || getServiceLabel(serviceCode);
+  const addons = order.addons || (order.addonIds ? order.addonIds : []);
+  const rush = order.rush ?? false;
+  const weightKg = order.weightKg ?? 0;
+  const total = order.total ?? 0;
+  const paid = order.paid ?? false;
+  const createdAt = order.createdAt ?? order.created_at;
 
   return (
     <article className={`stub-sheet rounded-stub border border-line bg-cloth p-5 ${className}`}>
@@ -29,28 +42,38 @@ export function ClaimStub({ order, className = '' }) {
       <dl className="mt-4 space-y-1.5 text-[12.5px]">
         <div className="flex justify-between gap-4">
           <dt className="text-muted">Customer</dt>
-          <dd className="text-right font-medium text-ink">{order.customerName}</dd>
+          <dd className="text-right font-medium text-ink">{customerName}</dd>
         </div>
+        {phone && (
+          <div className="flex justify-between gap-4">
+            <dt className="text-muted">Phone</dt>
+            <dd className="text-right text-ink text-[11px]">{phone}</dd>
+          </div>
+        )}
         <div className="flex justify-between gap-4">
           <dt className="text-muted">Service</dt>
           <dd className="text-right text-ink">
-            {getServiceLabel(order.serviceType)}
-            {order.rush ? <span className="ml-1.5 font-medium text-ticket">· Rush</span> : null}
+            {serviceName}
+            {rush ? <span className="ml-1.5 font-medium text-ticket">· Rush</span> : null}
           </dd>
         </div>
         <div className="flex justify-between gap-4">
           <dt className="text-muted">Weight</dt>
-          <dd className="text-right text-ink">{formatWeight(order.weightKg)}</dd>
+          <dd className="text-right text-ink">{formatWeight(weightKg)}</dd>
         </div>
-        {order.addons?.length > 0 && (
+        {addons?.length > 0 && (
           <div className="flex justify-between gap-4">
             <dt className="text-muted">Add-ons</dt>
-            <dd className="text-right text-ink">{order.addons.map(getAddonLabel).join(', ')}</dd>
+            <dd className="text-right text-ink">
+              {Array.isArray(addons[0])
+                ? addons.map(getAddonLabel).join(', ')
+                : addons.map((a) => getAddonLabel(a.code || a)).join(', ')}
+            </dd>
           </div>
         )}
         <div className="flex justify-between gap-4">
           <dt className="text-muted">Received</dt>
-          <dd className="text-right text-ink">{formatDate(order.createdAt, { hour: undefined, minute: undefined })}</dd>
+          <dd className="text-right text-ink">{formatDate(createdAt, { hour: undefined, minute: undefined })}</dd>
         </div>
       </dl>
 
@@ -59,10 +82,10 @@ export function ClaimStub({ order, className = '' }) {
       <div className="flex items-end justify-between gap-4">
         <div>
           <p className="text-[11.5px] text-muted">Total</p>
-          <p className="tnum font-display text-[22px] leading-tight text-ink">{formatPeso(order.total)}</p>
+          <p className="tnum font-display text-[22px] leading-tight text-ink">{formatPeso(total)}</p>
         </div>
-        <span className={`text-[11.5px] font-medium ${order.paid ? 'text-ready' : 'text-ticket'}`}>
-          {order.paid ? 'Paid' : 'Pay on pickup'}
+        <span className={`text-[11.5px] font-medium ${paid ? 'text-ready' : 'text-ticket'}`}>
+          {paid ? 'Paid' : 'Pay on pickup'}
         </span>
       </div>
 

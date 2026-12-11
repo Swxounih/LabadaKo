@@ -1,10 +1,9 @@
 /**
- * Track Controller
+ * Track Controller v2
  * Public customer claim-stub lookup
  * Exposes only what a customer needs (no private info)
  */
 const { createOrderService } = require('../services/orderService');
-const { SERVICE_RATES } = require('../utils/pricing');
 
 const orderService = createOrderService();
 
@@ -19,11 +18,14 @@ module.exports = {
       const order = await orderService.getByClaimNo(claimNo);
 
       // Return only public-safe data
+      const customerFirstName = order.customer?.fullName?.split(' ')[0] || 'Customer';
+      const serviceLabel = order.service?.name || order.service?.code || 'Service';
+
       res.json({
         claimNo: order.claimNo,
         // Only show first name for privacy
-        customerName: order.customerName.split(' ')[0],
-        serviceType: SERVICE_RATES[order.serviceType]?.label || order.serviceType,
+        customerName: customerFirstName,
+        serviceType: serviceLabel,
         weightKg: order.weightKg,
         total: order.total,
         paid: order.paid,

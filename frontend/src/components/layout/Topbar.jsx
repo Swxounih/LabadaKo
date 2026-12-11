@@ -1,15 +1,17 @@
 import { useEffect, useRef, useState } from 'react';
 import { Link, useNavigate } from 'react-router-dom';
-import { Menu, Plus, Search } from 'lucide-react';
+import { Menu, Plus, Search, LogOut, ChevronDown } from 'lucide-react';
 import { Logo } from '../ui';
 
 /**
- * Topbar — global search and the one action that matters: a new order.
+ * Topbar — global search, user menu, and the one action that matters: a new order.
  */
-export function Topbar({ onOpenNav }) {
+export function Topbar({ onOpenNav, user, onLogout }) {
   const navigate = useNavigate();
   const inputRef = useRef(null);
   const [term, setTerm] = useState('');
+  const [userMenuOpen, setUserMenuOpen] = useState(false);
+  const userMenuRef = useRef(null);
 
   useEffect(() => {
     const onKeyDown = (event) => {
@@ -22,10 +24,24 @@ export function Topbar({ onOpenNav }) {
         event.preventDefault();
         inputRef.current?.focus();
       }
+
+      if (event.key === 'Escape') {
+        setUserMenuOpen(false);
+      }
+    };
+
+    const onClickOutside = (event) => {
+      if (userMenuRef.current && !userMenuRef.current.contains(event.target)) {
+        setUserMenuOpen(false);
+      }
     };
 
     document.addEventListener('keydown', onKeyDown);
-    return () => document.removeEventListener('keydown', onKeyDown);
+    document.addEventListener('mousedown', onClickOutside);
+    return () => {
+      document.removeEventListener('keydown', onKeyDown);
+      document.removeEventListener('mousedown', onClickOutside);
+    };
   }, []);
 
   const handleSubmit = (event) => {
@@ -35,6 +51,21 @@ export function Topbar({ onOpenNav }) {
     setTerm('');
     inputRef.current?.blur();
   };
+
+  const handleLogout = async () => {
+    await onLogout();
+    setUserMenuOpen(false);
+    navigate('/login');
+  };
+
+  const userInitials = user?.fullName
+    ?.split(' ')
+    .map((n) => n[0])
+    .join('')
+    .toUpperCase()
+    .slice(0, 2) || 'U';
+
+  const userRole = user?.roleName || 'Staff';
 
   return (
     <header className="app-topbar sticky top-0 z-30 border-b border-line bg-cotton/90 backdrop-blur-md">
@@ -87,6 +118,41 @@ export function Topbar({ onOpenNav }) {
             <span className="hidden xs:inline sm:inline">New order</span>
             <span className="sr-only xs:hidden sm:hidden">New order</span>
           </Link>
+
+          {/* User Menu */}
+          <div className="relative" ref={userMenuRef}>
+            <button
+              type="button"
+              onClick={() => setUserMenuOpen(!userMenuOpen)}
+              className="flex items-center gap-2 rounded-field p-1.5 pl-3 pr-2 text-ink-2 transition-colors hover:bg-cloth-2 hover:text-ink"
+              aria-label="User menu"
+              aria-expanded={userMenuOpen}
+              aria-haspopup="true"
+            >
+              <div className="flex h-8 w-8 items-center justify-center rounded-full bg-brand/10 text-brand font-medium text-sm">
+                {userInitials}
+              </div>
+              <span className="hidden sm:block text-[13.5px] font-medium text-ink">{user?.fullName || 'Staff'}</span>
+              <ChevronDown className={`h-4 w-4 text-muted transition-transform ${userMenuOpen ? 'rotate-180' : ''}`} />
+            </button>
+
+            {userMenuOpen && (
+              <div className="absolute right-0 mt-2 w-56 rounded-field border border-line bg-cotton shadow-lg py-1 z-40 animate-in fade-in-0 zoom-in-95">
+                <div className="px-3 py-2 border-b border-line">
+                  <p className="text-sm font-medium text-ink">{user?.fullName || 'Staff'}</p>
+                  <p className="text-xs text-muted capitalize">{userRole.toLowerCase()}</p>
+                </div>
+                <button
+                  type="button"
+                  onClick={handleLogout}
+                  className="flex w-full items-center gap-2 px-3 py-2 text-[13.5px] text-ink-2 hover:bg-cloth-2 hover:text-ink"
+                >
+                  <LogOut className="h-4 w-4" />
+                  Sign out
+                </button>
+              </div>
+            )}
+          </div>
         </div>
       </div>
     </header>

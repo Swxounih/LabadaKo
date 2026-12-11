@@ -1,10 +1,10 @@
-import { Link } from 'react-router-dom';
+import { Link, Outlet } from 'react-router-dom';
 import { Logo } from '../ui';
 
 /**
  * PublicLayout — for customers: quieter chrome, no workspace navigation.
  */
-export function PublicLayout({ children }) {
+export function PublicLayout() {
   return (
     <div className="flex min-h-screen flex-col bg-cotton">
       <header className="border-b border-line bg-cloth">
@@ -36,7 +36,7 @@ export function PublicLayout({ children }) {
         </div>
       </header>
 
-      <main className="mx-auto w-full max-w-2xl flex-1 px-4 py-10 sm:px-6">{children}</main>
+      <main className="mx-auto w-full max-w-2xl flex-1 px-4 py-10 sm:px-6"><Outlet /></main>
 
       <footer className="border-t border-line">
         <div className="mx-auto w-full max-w-6xl px-4 py-6 text-[12.5px] text-muted sm:px-6">

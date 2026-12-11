@@ -2,25 +2,28 @@ import { useEffect, useMemo, useState } from 'react';
 import { Check, CircleAlert, Plus } from 'lucide-react';
 import { catalogApi, ordersApi } from '../../services/api';
 import { useMutation } from '../../hooks';
+import { useAuth } from '../../hooks/useAuth';
 import { Button, Drawer, Input, Select, Switch } from '../ui';
-import { cn, formatPeso, getAddonLabel } from '../../utils';
+import { cn, formatPeso } from '../../utils';
 
 const EMPTY_FORM = {
-  customerName: '',
-  phone: '',
-  serviceType: 'wash_dry_fold',
+  // Customer: either customerId (registered) or walk-in names
+  customerId: null,
+  walkinGivenName: '',
+  walkinMiddleName: '',
+  walkinSurname: '',
+  walkinPhone: '',
+  // Service & order
+  serviceId: null,
   weightKg: '',
   rush: false,
-  addons: [],
+  addonIds: [],
   paid: false,
   notes: '',
 };
 
-/**
- * OrderIntakeDrawer — the counter form. Everything the staff needs to take
- * a bag of laundry and hand back a claim stub.
- */
 export function OrderIntakeDrawer({ open, onClose, onCreated }) {
+  const { user } = useAuth();
   const [form, setForm] = useState(EMPTY_FORM);
   const [errors, setErrors] = useState({});
   const [catalog, setCatalog] = useState(null);
@@ -39,17 +42,17 @@ export function OrderIntakeDrawer({ open, onClose, onCreated }) {
 
   useEffect(() => {
     if (!open || catalog) return;
-    let active = true;
+    let cancelled = false;
     catalogApi
       .getServices()
       .then((data) => {
-        if (active) setCatalog(data);
+        if (!cancelled) setCatalog(data);
       })
       .catch(() => {
-        if (active) setCatalog(null);
+        if (!cancelled) setCatalog(null);
       });
     return () => {
-      active = false;
+      cancelled = true;
     };
   }, [open, catalog]);
 
@@ -57,7 +60,7 @@ export function OrderIntakeDrawer({ open, onClose, onCreated }) {
   const hasWeight = Number.isFinite(weight) && weight > 0;
 
   useEffect(() => {
-    if (!open || !hasWeight) {
+    if (!open || !hasWeight || !form.serviceId) {
       const timer = setTimeout(() => {
         setQuote(null);
         setQuoteError(null);
@@ -67,12 +70,16 @@ export function OrderIntakeDrawer({ open, onClose, onCreated }) {
 
     let active = true;
     const timer = setTimeout(() => {
+      // Find service and addon codes for quote API (still uses old format)
+      const service = catalog?.services?.find(s => s.id === form.serviceId);
+      const addons = catalog?.addons?.filter(a => form.addonIds.includes(a.id)) || [];
+
       catalogApi
         .getQuote({
           weightKg: weight,
-          serviceType: form.serviceType,
+          serviceType: service?.code || 'wash_dry_fold',
           rush: form.rush,
-          addons: form.addons,
+          addons: addons.map(a => ({ code: a.code, price: a.price, type: a.type })),
         })
         .then((result) => {
           if (!active) return;
@@ -90,51 +97,99 @@ export function OrderIntakeDrawer({ open, onClose, onCreated }) {
       active = false;
       clearTimeout(timer);
     };
-  }, [open, weight, hasWeight, form.serviceType, form.rush, form.addons]);
+  }, [open, weight, hasWeight, form.serviceId, form.rush, form.addonIds, catalog]);
 
   const serviceOptions = useMemo(
     () =>
-      Object.entries(catalog?.services || {}).map(([key, value]) => ({
-        value: key,
-        label: `${value.label} · ${formatPeso(value.perKg)}/kg`,
+      (catalog?.services || []).map((s) => ({
+        value: s.id,
+        label: `${s.name} · ${formatPeso(s.pricePerKg)}/kg`,
       })),
     [catalog]
   );
 
-  const minKg = catalog?.minKg ?? 3;
-  const rushRate = catalog?.rushSurcharge ?? 0.25;
-  const rate = catalog?.services?.[form.serviceType]?.perKg;
+  const addonOptions = useMemo(
+    () =>
+      (catalog?.addons || []).map((a) => ({
+        id: a.id,
+        code: a.code,
+        name: a.name,
+        price: a.price,
+        type: a.type,
+      })),
+    [catalog]
+  );
 
   const setField = (name, value) => {
     setForm((prev) => ({ ...prev, [name]: value }));
     if (errors[name]) setErrors((prev) => ({ ...prev, [name]: null }));
   };
 
-  const toggleAddon = (key) => {
+  const toggleAddon = (addonId) => {
     setForm((prev) => ({
       ...prev,
-      addons: prev.addons.includes(key) ? prev.addons.filter((item) => item !== key) : [...prev.addons, key],
+      addonIds: prev.addonIds.includes(addonId)
+        ? prev.addonIds.filter((id) => id !== addonId)
+        : [...prev.addonIds, addonId],
+    }));
+  };
+
+  const handleCustomerNameChange = (event) => {
+    // Simple parsing: split into given/middle/surname
+    const fullName = event.target.value.trim();
+    const parts = fullName.split(/\s+/);
+    const givenName = parts[0] || '';
+    const surname = parts.length > 1 ? parts[parts.length - 1] : '';
+    const middleName = parts.length > 2 ? parts.slice(1, -1).join(' ') : '';
+
+    setForm((prev) => ({
+      ...prev,
+      walkinGivenName: givenName,
+      walkinMiddleName: middleName,
+      walkinSurname: surname,
+      customerId: null, // Clear customerId when typing walk-in name
     }));
   };
 
   const handleSubmit = (event) => {
     event.preventDefault();
+
+    // Validation
     const nextErrors = {};
-    if (!form.customerName.trim()) nextErrors.customerName = 'Enter the customer’s name.';
-    if (!hasWeight) nextErrors.weightKg = 'Enter a weight greater than 0.';
+
+    // Customer validation
+    const hasWalkinName = form.walkinGivenName && form.walkinSurname;
+    if (!form.customerId && !hasWalkinName) {
+      nextErrors.customerName = 'Enter customer name or select existing customer.';
+    }
+
+    if (!hasWeight) {
+      nextErrors.weightKg = 'Enter a weight greater than 0.';
+    }
+    if (!form.serviceId) {
+      nextErrors.serviceId = 'Select a service.';
+    }
+
     setErrors(nextErrors);
     if (Object.keys(nextErrors).length) return;
 
-    createOrder({
-      customerName: form.customerName.trim(),
-      phone: form.phone.trim(),
-      serviceType: form.serviceType,
+    // Prepare order data for v2 API
+    const orderData = {
+      customerId: form.customerId,
+      walkinGivenName: form.walkinGivenName || null,
+      walkinMiddleName: form.walkinMiddleName || null,
+      walkinSurname: form.walkinSurname || null,
+      walkinPhone: form.walkinPhone || null,
+      serviceId: form.serviceId,
+      userId: user?.id,
       weightKg: weight,
       rush: form.rush,
-      addons: form.addons,
+      addonIds: form.addonIds,
       paid: form.paid,
       notes: form.notes.trim(),
-    });
+    };
+
+    createOrder(orderData);
   };
 
   return (
@@ -143,7 +198,7 @@ export function OrderIntakeDrawer({ open, onClose, onCreated }) {
       onClose={onClose}
       title="New order"
       description="Weigh the bag, pick the service, hand back a stub."
-      widthClass="max-w-[520px]"
+      widthClass="max-w-[560px]"
       footer={
         <div className="space-y-3">
           {quoteError && (
@@ -168,7 +223,7 @@ export function OrderIntakeDrawer({ open, onClose, onCreated }) {
               <Button variant="ghost" onClick={onClose} disabled={creating}>
                 Cancel
               </Button>
-              <Button type="submit" form="intake-form" loading={creating} disabled={!quote}>
+              <Button type="submit" form="intake-form" loading={creating} disabled={!quote || creating}>
                 <Check className="h-4 w-4" aria-hidden="true" />
                 Create &amp; print stub
               </Button>
@@ -178,26 +233,51 @@ export function OrderIntakeDrawer({ open, onClose, onCreated }) {
       }
     >
       <form id="intake-form" onSubmit={handleSubmit} className="space-y-6">
+        {/* Customer Section */}
+        <fieldset>
+          <legend className="mb-3 text-[13px] font-medium text-ink-2">Customer</legend>
+          <div className="space-y-3">
+            {/* Walk-in name (single field that parses into parts) */}
+            <Input
+              label="Customer name"
+              name="customerName"
+              value={form.walkinGivenName + ' ' + (form.walkinMiddleName ? form.walkinMiddleName + ' ' : '') + form.walkinSurname}
+              onChange={handleCustomerNameChange}
+              error={errors.customerName}
+              placeholder="Juan Dela Cruz"
+              autoFocus
+              required
+              className="sm:col-span-2"
+            />
+            <p className="text-[12px] text-muted">
+              Enter full name (e.g., "Juan Santos Dela Cruz").
+              <br />Given: <span className="font-mono">{form.walkinGivenName || '—'}</span>
+              Middle: <span className="font-mono">{form.walkinMiddleName || '—'}</span>
+              Surname: <span className="font-mono">{form.walkinSurname || '—'}</span>
+            </p>
+
+            <Input
+              label="Phone"
+              name="phone"
+              type="tel"
+              value={form.walkinPhone}
+              onChange={(event) => setField('walkinPhone', event.target.value)}
+              placeholder="0917 000 0000"
+              helperText="For pickup reminders."
+            />
+          </div>
+        </fieldset>
+
+        {/* Service & Weight */}
         <div className="grid gap-4 sm:grid-cols-2">
-          <Input
-            label="Customer name"
-            name="customerName"
-            value={form.customerName}
-            onChange={(event) => setField('customerName', event.target.value)}
-            error={errors.customerName}
-            placeholder="Juan Dela Cruz"
-            autoFocus
-            required
+          <Select
+            label="Service"
+            name="serviceId"
+            value={form.serviceId}
+            onChange={(event) => setField('serviceId', event.target.value ? Number(event.target.value) : null)}
+            options={serviceOptions}
             className="sm:col-span-2"
-          />
-          <Input
-            label="Phone"
-            name="phone"
-            type="tel"
-            value={form.phone}
-            onChange={(event) => setField('phone', event.target.value)}
-            placeholder="0917 000 0000"
-            helperText="For pickup reminders."
+            placeholder="Select service"
           />
           <Input
             label="Weight (kg)"
@@ -210,27 +290,21 @@ export function OrderIntakeDrawer({ open, onClose, onCreated }) {
             onChange={(event) => setField('weightKg', event.target.value)}
             error={errors.weightKg}
             placeholder="3.0"
-            helperText={hasWeight && weight < minKg ? `Billed at the ${minKg} kg minimum.` : undefined}
-          />
-          <Select
-            label="Service"
-            name="serviceType"
-            value={form.serviceType}
-            onChange={(event) => setField('serviceType', event.target.value)}
-            options={serviceOptions}
-            className="sm:col-span-2"
-            helperText={rate ? `${formatPeso(rate)} per billable kilo.` : undefined}
+            helperText={catalog && hasWeight && weight < (catalog.minKg || 3)
+              ? `Billed at the ${catalog.minKg || 3} kg minimum.`
+              : undefined}
           />
         </div>
 
+        {/* Add-ons */}
         <fieldset>
           <legend className="mb-2 text-[13px] font-medium text-ink-2">Add-ons</legend>
           <div className="grid gap-2 sm:grid-cols-2">
-            {Object.entries(catalog?.addons || {}).map(([key, price]) => {
-              const checked = form.addons.includes(key);
+            {addonOptions.map((a) => {
+              const checked = form.addonIds.includes(a.id);
               return (
                 <label
-                  key={key}
+                  key={a.id}
                   className={cn(
                     'flex cursor-pointer items-center gap-2.5 rounded-field border px-3 py-2.5 text-[13px] transition-colors',
                     checked
@@ -241,23 +315,24 @@ export function OrderIntakeDrawer({ open, onClose, onCreated }) {
                   <input
                     type="checkbox"
                     checked={checked}
-                    onChange={() => toggleAddon(key)}
+                    onChange={() => toggleAddon(a.id)}
                     className="h-3.5 w-3.5 accent-[var(--color-brand)]"
                   />
-                  <span className="flex-1">{getAddonLabel(key)}</span>
-                  <span className="tnum text-[12px] text-muted">+{formatPeso(price)}</span>
+                  <span className="flex-1">{a.name}</span>
+                  <span className="tnum text-[12px] text-muted">+{formatPeso(a.price)}</span>
                 </label>
               );
             })}
           </div>
         </fieldset>
 
+        {/* Options */}
         <div className="space-y-4 rounded-panel border border-line bg-cloth-2/50 px-4 py-3.5">
           <Switch
             checked={form.rush}
             onChange={(value) => setField('rush', value)}
             label="Rush / same-day"
-            description={`Adds ${Math.round(rushRate * 100)}% to the base price.`}
+            description={`Adds ${catalog ? Math.round((catalog.rushSurcharge || 0.25) * 100) : 25}% to the base price.`}
           />
           <div className="h-px bg-line" aria-hidden="true" />
           <Switch
@@ -278,6 +353,7 @@ export function OrderIntakeDrawer({ open, onClose, onCreated }) {
           placeholder="Delicate items, stains to treat, instructions…"
         />
 
+        {/* Price Breakdown */}
         <div className="rounded-panel border border-line bg-cloth">
           <div className="border-b border-line px-4 py-2.5">
             <p className="text-[12px] font-semibold uppercase tracking-[0.12em] text-muted">Price breakdown</p>
@@ -306,7 +382,7 @@ export function OrderIntakeDrawer({ open, onClose, onCreated }) {
           ) : (
             <div className="flex items-center gap-2 px-4 py-4 text-[12.5px] text-muted">
               <Plus className="h-3.5 w-3.5" aria-hidden="true" />
-              Enter a weight to see the price.
+              Enter a weight and select a service to see the price.
             </div>
           )}
         </div>

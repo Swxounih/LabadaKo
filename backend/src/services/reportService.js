@@ -53,7 +53,7 @@ function createReportService({ orderRepo = Order } = {}) {
       const now = new Date();
 
       return readyOrders
-        .map((o) => ({ ...o, daysWaiting: daysBetween(o.readyAt, now) }))
+        .map((o) => ({ ...o, daysWaiting: daysBetween(o.readyAt || o.ready_at, now) }))
         .filter((o) => o.daysWaiting >= minDays);
     },
 
@@ -76,9 +76,10 @@ function createReportService({ orderRepo = Order } = {}) {
         totalKg += o.weightKg;
         if (o.paid) collected += o.total;
 
-        byService[o.serviceType] = byService[o.serviceType] || { count: 0, sales: 0 };
-        byService[o.serviceType].count += 1;
-        byService[o.serviceType].sales += o.total;
+        const svcCode = o.service?.code || o.serviceType || 'unknown';
+        byService[svcCode] = byService[svcCode] || { count: 0, sales: 0 };
+        byService[svcCode].count += 1;
+        byService[svcCode].sales += o.total;
       }
 
       Object.values(byService).forEach((s) => { s.sales = round2(s.sales); });
@@ -117,7 +118,8 @@ function createReportService({ orderRepo = Order } = {}) {
 
       for (const order of rows) {
         const day = toLocalDate(order.createdAt, DEFAULT_TZ_OFFSET_HOURS);
-        const service = byService[order.serviceType] ||= { count: 0, kg: 0, sales: 0 };
+        const svcCode = order.service?.code || order.serviceType || 'unknown';
+        const service = byService[svcCode] ||= { count: 0, kg: 0, sales: 0 };
         service.count += 1;
         service.kg = round2(service.kg + order.weightKg);
         service.sales = round2(service.sales + order.total);

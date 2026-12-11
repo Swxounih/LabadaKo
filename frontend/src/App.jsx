@@ -1,26 +1,67 @@
-import { BrowserRouter, Navigate, Route, Routes } from 'react-router-dom';
+import { BrowserRouter, Navigate, Outlet, Route, Routes } from 'react-router-dom';
+import { useAuth } from './hooks/useAuth';
 import { AppShell } from './components/layout';
-import { Dashboard, Landing, Orders, Reports, Tracking } from './pages';
+import { Dashboard, Landing, Login, Orders, Reports, Tracking } from './pages';
 import './index.css';
 
 /**
+ * RequireAuth Wrapper
+ * Redirects to /login if not authenticated, preserving intended destination
+ */
+function RequireAuth({ children }) {
+  const { isAuthenticated, loading } = useAuth();
+
+  if (loading) {
+    return (
+      <div className="min-h-screen flex items-center justify-center bg-gray-50 dark:bg-gray-900">
+        <div className="animate-spin rounded-full h-12 w-12 border-4 border-primary-500 border-t-transparent" />
+      </div>
+    );
+  }
+
+  if (!isAuthenticated) {
+    return <Navigate to="/login" state={{ from: window.location.pathname }} replace />;
+  }
+
+  return children;
+}
+
+/**
+ * PublicLayout Wrapper
+ * For pages that don't need the AppShell
+ */
+function PublicLayout() {
+  return (
+    <div className="min-h-screen bg-gray-50 dark:bg-gray-900">
+      <Outlet />
+    </div>
+  );
+}
+
+/**
  * App routes.
- * Public: the landing page and order tracking.
- * Staff: dashboard, orders, reports inside the persistent shell.
+ * Public: landing page, order tracking, login.
+ * Staff: dashboard, orders, reports inside the persistent shell (require auth).
  */
 function App() {
   return (
     <BrowserRouter>
       <Routes>
-        <Route path="/" element={<Landing />} />
-        <Route path="/track" element={<Tracking />} />
+        {/* Public routes */}
+        <Route element={<PublicLayout />}>
+          <Route path="/" element={<Landing />} />
+          <Route path="/track" element={<Tracking />} />
+          <Route path="/login" element={<Login />} />
+        </Route>
 
-        <Route element={<AppShell />}>
+        {/* Protected staff routes */}
+        <Route element={<RequireAuth><AppShell /></RequireAuth>}>
           <Route path="/dashboard" element={<Dashboard />} />
           <Route path="/orders" element={<Orders />} />
           <Route path="/reports" element={<Reports />} />
         </Route>
 
+        {/* 404 fallback */}
         <Route path="*" element={<Navigate to="/" replace />} />
       </Routes>
     </BrowserRouter>
