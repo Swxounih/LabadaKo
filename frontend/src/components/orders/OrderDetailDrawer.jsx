@@ -274,8 +274,8 @@ export function OrderDetailDrawer({ order, open, onClose, onChanged }) {
             </h3>
             <ol className="space-y-0">
               {STATUS_ORDER.map((key, index) => {
-                const done = index < currentIndex || normalized.status === 'claimed';
                 const current = index === currentIndex && normalized.status !== 'claimed';
+                const done = index < currentIndex || normalized.status === 'claimed';
                 const entry = historyByStatus.get(key);
                 const isLast = index === STATUS_ORDER.length - 1;
 
@@ -285,15 +285,15 @@ export function OrderDetailDrawer({ order, open, onClose, onChanged }) {
                       <span
                         className={cn(
                           'flex h-6 w-6 shrink-0 items-center justify-center rounded-full border text-[10px] font-semibold',
-                          done
-                            ? 'border-ready bg-ready text-white'
-                            : current
-                              ? 'border-brand bg-brand-soft text-brand'
+                          current
+                            ? 'border-brand bg-brand text-white ring-2 ring-brand/20'
+                            : done
+                              ? 'border-ready bg-ready text-white'
                               : 'border-line bg-cloth text-muted'
                         )}
                         aria-hidden="true"
                       >
-                        {done ? <Check className="h-3.5 w-3.5" /> : index + 1}
+                        {done || current ? <Check className="h-3.5 w-3.5" /> : index + 1}
                       </span>
                       {!isLast && <span className={cn('w-px flex-1', done ? 'bg-ready/40' : 'bg-line')} />}
                     </div>

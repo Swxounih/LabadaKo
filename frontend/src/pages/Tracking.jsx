@@ -169,8 +169,8 @@ export function Tracking() {
               <div className="px-5 py-5 sm:px-6">
                 <ol className="grid grid-cols-4" aria-label="Order progress">
                   {STATUS_ORDER.map((key, index) => {
-                    const done = index < stepIndex;
-                    const current = index === stepIndex;
+                    const current = index === stepIndex && order.status !== 'claimed';
+                    const done = index < stepIndex || order.status === 'claimed';
                     const entry = historyByStatus.get(key);
 
                     return (
@@ -187,14 +187,14 @@ export function Tracking() {
                         <span
                           className={cn(
                             'relative z-10 flex h-7 w-7 items-center justify-center rounded-full border text-[11px] font-semibold',
-                            done
-                              ? 'border-brand bg-brand text-white'
-                              : current
-                                ? 'border-brand bg-cloth text-brand ring-2 ring-brand/20'
+                            current
+                              ? 'border-brand bg-brand text-white ring-2 ring-brand/20'
+                              : done
+                                ? 'border-brand bg-brand text-white'
                                 : 'border-line bg-cloth text-muted'
                           )}
                         >
-                          {done ? <Check className="h-3.5 w-3.5" aria-hidden="true" /> : index + 1}
+                          {done || current ? <Check className="h-3.5 w-3.5" aria-hidden="true" /> : index + 1}
                         </span>
                         <span
                           className={cn(
