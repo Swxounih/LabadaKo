@@ -648,7 +648,7 @@ export function OrderIntakeDrawer({ open, onClose, onCreated }) {
             <div className="mt-2 grid gap-3 rounded-panel border border-brand-line bg-brand-soft/50 px-4 py-3.5">
               <div className="grid gap-3 sm:grid-cols-2">
                 <Input
-                  label="Amount received"
+                  label={upfrontMethod === 'cash' ? 'Cash received from customer' : 'Amount received'}
                   name="upfrontTendered"
                   type="number"
                   inputMode="decimal"
@@ -660,7 +660,7 @@ export function OrderIntakeDrawer({ open, onClose, onCreated }) {
                   required
                 />
                 <Select
-                  label="Method"
+                  label="Payment method"
                   name="upfrontMethod"
                   value={upfrontMethod}
                   onChange={(event) => setField('upfrontMethod', event.target.value)}
@@ -674,7 +674,7 @@ export function OrderIntakeDrawer({ open, onClose, onCreated }) {
                 />
               </div>
               <Input
-                label={upfrontMethod === 'cash' ? 'Reference (optional)' : 'Reference'}
+                label={upfrontMethod === 'cash' ? 'Reference number (optional)' : 'Reference number'}
                 name="upfrontReference"
                 value={upfrontReference}
                 onChange={(event) => setField('upfrontReference', event.target.value)}

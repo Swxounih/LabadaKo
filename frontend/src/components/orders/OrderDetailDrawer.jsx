@@ -78,6 +78,18 @@ export function OrderDetailDrawer({ order, open, onClose, onChanged }) {
     };
   }, [open, order?.id]);
 
+  // Pre-fill the payment form whenever the opened order (or its paid total)
+  // changes: amount defaults to the remaining balance, tendered/reference reset.
+  useEffect(() => {
+    if (!detail?.id) return;
+    const remaining = Math.max(0, Number(detail.total || 0) - Number(detail.paidAmount || 0));
+    /* eslint-disable react-hooks/set-state-in-effect -- syncing payment defaults from the loaded order */
+    setPayAmount(remaining > 0 ? remaining.toFixed(2) : '');
+    setPayTendered('');
+    setPayReference('');
+    /* eslint-enable react-hooks/set-state-in-effect */
+  }, [detail?.id, detail?.total, detail?.paidAmount]);
+
   useEffect(() => {
     const clear = () => document.body.classList.remove('printing');
     window.addEventListener('afterprint', clear);
@@ -124,10 +136,9 @@ export function OrderDetailDrawer({ order, open, onClose, onChanged }) {
     }
     const normalized = normalizeOrder(detail);
     const remaining = Math.max(0, (normalized.total || 0) - (normalized.paidAmount || 0));
-    // Blank amount field means "pay the remaining balance in full"
-    const amount = payAmount.trim() === '' ? remaining : Number(payAmount);
+    const amount = Number(payAmount);
     if (!Number.isFinite(amount) || amount <= 0) {
-      setError('Enter an amount greater than 0.');
+      setError('Enter the payment amount.');
       return;
     }
     if (amount > remaining) {
@@ -169,7 +180,7 @@ export function OrderDetailDrawer({ order, open, onClose, onChanged }) {
   const historyByStatus = new Map((normalized.history || []).map((entry) => [entry.status, entry]));
 
   const remainingBalance = Math.max(0, normalized.total - normalized.paidAmount);
-  const payAmountNum = payAmount.trim() === '' ? remainingBalance : Number(payAmount);
+  const payAmountNum = Number(payAmount);
   const tenderedNum = Number(payTendered);
   const payChange =
     payTendered.trim() !== '' && Number.isFinite(tenderedNum) ? tenderedNum - payAmountNum : null;
@@ -381,8 +392,8 @@ export function OrderDetailDrawer({ order, open, onClose, onChanged }) {
                       <span className="font-medium text-ink">{formatPeso(p.amount)}</span>
                       <span className="text-muted"> · {p.method}</span>
                       {p.reference && <span className="text-muted"> · {p.reference}</span>}
-                      {p.tenderedAmount != null && (
-                        <span className="text-muted"> · received {formatPeso(p.tenderedAmount)}</span>
+                      {p.tenderedAmount != null && p.method === 'cash' && (
+                        <span className="text-muted"> · cash received {formatPeso(p.tenderedAmount)}</span>
                       )}
                       {p.changeDue > 0 && (
                         <span className="text-muted"> · change {formatPeso(p.changeDue)}</span>
@@ -405,16 +416,17 @@ export function OrderDetailDrawer({ order, open, onClose, onChanged }) {
               <div className="mt-3 grid gap-3 rounded-panel border border-line bg-cloth-2/50 px-4 py-3.5">
                 <div className="grid gap-3 sm:grid-cols-2">
                   <Input
-                    label="Amount"
+                    label="Payment amount"
                     name="payAmount"
                     type="number"
                     inputMode="decimal"
                     value={payAmount}
                     onChange={(e) => setPayAmount(e.target.value)}
                     placeholder={formatPeso(Math.max(0, normalized.total - normalized.paidAmount))}
+                    helperText="Applied to the balance."
                   />
                   <Select
-                    label="Method"
+                    label="Payment method"
                     name="payMethod"
                     value={payMethod}
                     onChange={(e) => setPayMethod(e.target.value)}
@@ -429,19 +441,19 @@ export function OrderDetailDrawer({ order, open, onClose, onChanged }) {
                 </div>
                 {payMethod === 'cash' && (
                   <Input
-                    label="Amount received"
+                    label="Cash received from customer"
                     name="payTendered"
                     type="number"
                     inputMode="decimal"
                     value={payTendered}
                     onChange={(e) => setPayTendered(e.target.value)}
                     placeholder={formatPeso(Math.max(0, normalized.total - normalized.paidAmount))}
-                    helperText="Cash handed over by the customer."
+                    helperText="Cash handed over — change is calculated from this."
                     required
                   />
                 )}
                 <Input
-                  label={payMethod === 'cash' ? 'Reference (optional)' : 'Reference'}
+                  label={payMethod === 'cash' ? 'Reference number (optional)' : 'Reference number'}
                   name="payReference"
                   value={payReference}
                   onChange={(e) => setPayReference(e.target.value)}
