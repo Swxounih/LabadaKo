@@ -6,6 +6,24 @@ import { useAuth } from '../../hooks/useAuth';
 import { Button, Drawer, Input, Select, Switch } from '../ui';
 import { cn, formatPeso } from '../../utils';
 
+/** Philippine mobile: 11 digits starting 09, displayed as 0900 000 000 (4-3-4). */
+function phoneDigits(value) {
+  let d = String(value || '').replace(/\D/g, '');
+  if (d.startsWith('63') && d.length > 11) d = `0${d.slice(2)}`;
+  return d.slice(0, 11);
+}
+
+function formatPhPhone(value) {
+  const d = phoneDigits(value);
+  if (d.length <= 4) return d;
+  if (d.length <= 7) return `${d.slice(0, 4)} ${d.slice(4)}`;
+  return `${d.slice(0, 4)} ${d.slice(4, 7)} ${d.slice(7)}`;
+}
+
+function isValidPhMobile(value) {
+  return /^09\d{9}$/.test(phoneDigits(value));
+}
+
 const EMPTY_FORM = {
   // Customer: either customerId (registered) or walk-in names
   customerId: null,
@@ -147,11 +165,11 @@ export function OrderIntakeDrawer({ open, onClose, onCreated }) {
       walkinGivenName: customer.givenName || '',
       walkinMiddleName: customer.middleName || '',
       walkinSurname: customer.surname || '',
-      walkinPhone: customer.phone || prev.walkinPhone,
+      walkinPhone: customer.phone ? formatPhPhone(customer.phone) : prev.walkinPhone,
     }));
     setDuplicateCustomer(null);
     setCustomerResults([]);
-    setErrors((prev) => ({ ...prev, customerName: null }));
+    setErrors((prev) => ({ ...prev, walkinGivenName: null, walkinSurname: null, walkinPhone: null }));
   };
 
   const clearCustomer = () => {
@@ -176,8 +194,8 @@ export function OrderIntakeDrawer({ open, onClose, onCreated }) {
   };
 
   const checkPhoneDuplicate = async () => {
-    const phone = form.walkinPhone.trim();
-    if (!phone || form.customerId) return;
+    const phone = phoneDigits(form.walkinPhone);
+    if (phone.length !== 11 || form.customerId) return;
     try {
       const existing = await customersApi.findByPhone(phone);
       setDuplicateCustomer(existing?.id ? existing : null);
@@ -186,21 +204,10 @@ export function OrderIntakeDrawer({ open, onClose, onCreated }) {
     }
   };
 
-  const handleCustomerNameChange = (event) => {
-    // Simple parsing: split into given/middle/surname
-    const fullName = event.target.value.trim();
-    const parts = fullName.split(/\s+/);
-    const givenName = parts[0] || '';
-    const surname = parts.length > 1 ? parts[parts.length - 1] : '';
-    const middleName = parts.length > 2 ? parts.slice(1, -1).join(' ') : '';
-
-    setForm((prev) => ({
-      ...prev,
-      walkinGivenName: givenName,
-      walkinMiddleName: middleName,
-      walkinSurname: surname,
-      customerId: null, // Clear customerId when typing walk-in name
-    }));
+  // Editing any name part detaches a linked existing customer
+  const setNameField = (name, value) => {
+    setForm((prev) => ({ ...prev, [name]: value, customerId: null }));
+    if (errors[name]) setErrors((prev) => ({ ...prev, [name]: null }));
   };
 
   const handleSubmit = (event) => {
@@ -209,10 +216,19 @@ export function OrderIntakeDrawer({ open, onClose, onCreated }) {
     // Validation
     const nextErrors = {};
 
-    // Customer validation
-    const hasWalkinName = form.walkinGivenName && form.walkinSurname;
-    if (!form.customerId && !hasWalkinName) {
-      nextErrors.customerName = 'Enter customer name or select existing customer.';
+    // Customer validation: given + surname required for walk-ins; middle name optional
+    if (!form.customerId) {
+      if (!form.walkinGivenName.trim()) {
+        nextErrors.walkinGivenName = 'Enter the given name.';
+      }
+      if (!form.walkinSurname.trim()) {
+        nextErrors.walkinSurname = 'Enter the surname.';
+      }
+    }
+
+    // Phone is optional, but when provided it must be an 11-digit PH mobile (09…)
+    if (!form.customerId && form.walkinPhone.trim() && !isValidPhMobile(form.walkinPhone)) {
+      nextErrors.walkinPhone = 'Enter an 11-digit mobile number (e.g. 0917 000 0000).';
     }
 
     if (!hasWeight) {
@@ -228,10 +244,11 @@ export function OrderIntakeDrawer({ open, onClose, onCreated }) {
     // Prepare order data for v2 API
     const orderData = {
       customerId: form.customerId,
-      walkinGivenName: form.walkinGivenName || null,
-      walkinMiddleName: form.walkinMiddleName || null,
-      walkinSurname: form.walkinSurname || null,
-      walkinPhone: form.walkinPhone || null,
+      walkinGivenName: form.walkinGivenName.trim() || null,
+      walkinMiddleName: form.walkinMiddleName.trim() || null,
+      walkinSurname: form.walkinSurname.trim() || null,
+      // Store digits only (no display spaces) so lookups match customer records
+      walkinPhone: phoneDigits(form.walkinPhone) || null,
       serviceId: form.serviceId,
       userId: user?.id,
       weightKg: weight,
@@ -334,37 +351,51 @@ export function OrderIntakeDrawer({ open, onClose, onCreated }) {
               </div>
             )}
 
-            {/* Walk-in name (single field that parses into parts) */}
-            <Input
-              label="Customer name"
-              name="customerName"
-              value={form.walkinGivenName + ' ' + (form.walkinMiddleName ? form.walkinMiddleName + ' ' : '') + form.walkinSurname}
-              onChange={handleCustomerNameChange}
-              error={errors.customerName}
-              placeholder="Juan Dela Cruz"
-              autoFocus
-              required
-              className="sm:col-span-2"
-            />
-            <p className="text-[12px] text-muted">
-              Enter full name (e.g., "Juan Santos Dela Cruz").
-              <br />Given: <span className="font-mono">{form.walkinGivenName || '—'}</span>
-              Middle: <span className="font-mono">{form.walkinMiddleName || '—'}</span>
-              Surname: <span className="font-mono">{form.walkinSurname || '—'}</span>
-            </p>
+            {/* Walk-in name: three separate fields, middle name optional */}
+            <div className="grid gap-3 sm:grid-cols-2">
+              <Input
+                label="Given name"
+                name="walkinGivenName"
+                value={form.walkinGivenName}
+                onChange={(event) => setNameField('walkinGivenName', event.target.value)}
+                error={errors.walkinGivenName}
+                placeholder="Juan"
+                autoFocus
+                required
+              />
+              <Input
+                label="Surname"
+                name="walkinSurname"
+                value={form.walkinSurname}
+                onChange={(event) => setNameField('walkinSurname', event.target.value)}
+                error={errors.walkinSurname}
+                placeholder="Dela Cruz"
+                required
+              />
+              <Input
+                label="Middle name (optional)"
+                name="walkinMiddleName"
+                value={form.walkinMiddleName}
+                onChange={(event) => setNameField('walkinMiddleName', event.target.value)}
+                placeholder="Santos"
+                className="sm:col-span-2"
+              />
+            </div>
 
             <Input
               label="Phone"
               name="phone"
               type="tel"
+              inputMode="numeric"
               value={form.walkinPhone}
               onChange={(event) => {
-                setField('walkinPhone', event.target.value);
+                setField('walkinPhone', formatPhPhone(event.target.value));
                 if (duplicateCustomer) setDuplicateCustomer(null);
               }}
               onBlur={checkPhoneDuplicate}
+              error={errors.walkinPhone}
               placeholder="0917 000 0000"
-              helperText="For pickup reminders."
+              helperText="11-digit mobile number (optional), e.g. 0917 000 0000."
             />
             {duplicateCustomer && !form.customerId && (
               <p className="flex flex-wrap items-center gap-x-2 gap-y-1 rounded-panel border border-amber-300 bg-amber-50 px-3.5 py-2.5 text-[12.5px] text-amber-900" role="status">

@@ -52,8 +52,19 @@ function createOrderService() {
       } = input || {};
 
       // Validation
-      if (!customerId && (!walkinGivenName || !walkinSurname)) {
-        throw badRequest('Customer name is required');
+      if (!customerId && (!walkinGivenName?.trim() || !walkinSurname?.trim())) {
+        throw badRequest('Customer given name and surname are required');
+      }
+
+      // Phone (walk-in path): optional, but must be an 11-digit PH mobile (09…)
+      let normalizedWalkinPhone = walkinPhone;
+      if (!customerId && walkinPhone) {
+        let digits = String(walkinPhone).replace(/\D/g, '');
+        if (digits.startsWith('63') && digits.length > 11) digits = `0${digits.slice(2)}`;
+        if (!/^09\d{9}$/.test(digits)) {
+          throw badRequest('Phone must be an 11-digit mobile number (e.g. 0917 000 0000)');
+        }
+        normalizedWalkinPhone = digits;
       }
       if (!serviceId) throw badRequest('Service is required');
       if (!userId) throw badRequest('User ID is required');
@@ -61,10 +72,10 @@ function createOrderService() {
 
       const order = await Order.createOrder({
         customerId,
-        walkinGivenName,
-        walkinMiddleName,
-        walkinSurname,
-        walkinPhone,
+        walkinGivenName: walkinGivenName?.trim() || null,
+        walkinMiddleName: walkinMiddleName?.trim() || null,
+        walkinSurname: walkinSurname?.trim() || null,
+        walkinPhone: normalizedWalkinPhone,
         serviceId,
         userId,
         weightKg: Number(weightKg),
