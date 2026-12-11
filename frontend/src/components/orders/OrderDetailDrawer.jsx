@@ -126,12 +126,24 @@ export function OrderDetailDrawer({ order, open, onClose, onChanged }) {
       setError('You must be signed in to update this order.');
       return;
     }
+    // Pay-before-release: hand over needs the full payment collected first.
+    // Guide staff straight to the payment field instead of failing on the API.
+    if (next === 'claimed') {
+      const normalized = normalizeOrder(detail);
+      if (!normalized.paid && normalized.paidAmount < normalized.total) {
+        setError('Collect the full payment before claiming this order.');
+        const el = document.getElementById(payMethod === 'cash' ? 'payTendered' : 'payReference');
+        el?.scrollIntoView({ behavior: 'smooth', block: 'center' });
+        el?.focus({ preventScroll: true });
+        return;
+      }
+    }
     runAction(() => ordersApi.updateStatus(detail.id, next, user.id));
   };
 
   const recordPayment = () => {
     if (!user?.id) {
-      setError('You must be signed in to record a payment.');
+      setError('You must be signed in to collect a payment.');
       return;
     }
     const normalized = normalizeOrder(detail);
@@ -225,7 +237,7 @@ export function OrderDetailDrawer({ order, open, onClose, onChanged }) {
                   className={canRecord ? undefined : 'cursor-not-allowed opacity-50'}
                 >
                   <CreditCard className="h-4 w-4" aria-hidden="true" />
-                  Record payment
+                  Collect payment
                 </Button>
               )}
               <Button variant="outline" onClick={handlePrint}>
@@ -485,7 +497,7 @@ export function OrderDetailDrawer({ order, open, onClose, onChanged }) {
                   className={cn('justify-self-start', !canRecord && 'cursor-not-allowed opacity-50')}
                 >
                   <CreditCard className="h-4 w-4" aria-hidden="true" />
-                  Record payment
+                  Collect payment
                 </Button>
               </div>
             )}

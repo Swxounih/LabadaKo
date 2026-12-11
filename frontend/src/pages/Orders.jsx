@@ -141,6 +141,12 @@ export function Orders() {
   const handleAdvance = (order) => {
     const next = getNextStatus(order.status);
     if (!next) return;
+    // Hand over requires full payment first: open the drawer so staff
+    // collect payment there instead of failing on the claim gate.
+    if (next === 'claimed' && !order.paid) {
+      setSelected(order);
+      return;
+    }
     runTileAction(order, () => ordersApi.updateStatus(order.id, next, user?.id));
   };
 

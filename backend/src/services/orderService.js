@@ -167,7 +167,7 @@ function createOrderService() {
         const payments = await Order.getOrderPayments(id);
         const paidAmount = payments.reduce((sum, p) => sum + (Number(p.amount) || 0), 0);
         if (paidAmount < Number(order.total) - 0.005) {
-          throw badRequest('Record the full payment before claiming this order');
+          throw badRequest('Collect the full payment before claiming this order');
         }
       }
 
