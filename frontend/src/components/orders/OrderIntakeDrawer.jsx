@@ -51,6 +51,7 @@ export function OrderIntakeDrawer({ open, onClose, onCreated }) {
   const [customerResults, setCustomerResults] = useState([]);
   const [duplicateCustomer, setDuplicateCustomer] = useState(null);
   const [showCustomerSearch, setShowCustomerSearch] = useState(false);
+  const [upfrontTendered, setUpfrontTendered] = useState('');
   const [upfrontMethod, setUpfrontMethod] = useState('cash');
   const [upfrontReference, setUpfrontReference] = useState('');
 
@@ -63,6 +64,7 @@ export function OrderIntakeDrawer({ open, onClose, onCreated }) {
       setCustomerResults([]);
       setDuplicateCustomer(null);
       setShowCustomerSearch(false);
+      setUpfrontTendered('');
       setUpfrontMethod('cash');
       setUpfrontReference('');
       onCreated?.(order);
@@ -93,12 +95,18 @@ export function OrderIntakeDrawer({ open, onClose, onCreated }) {
   const customerComplete =
     !!form.customerId || (!!form.walkinGivenName.trim() && !!form.walkinSurname.trim());
   const phoneComplete = !form.walkinPhone.trim() || isValidPhMobile(form.walkinPhone);
-  // Cash received upfront is fixed to the quote total (read-only field in the
-  // panel below), so there is no tendered entry or change to validate at intake.
-  const upfrontTenderedNum = quote ? quote.total : 0;
+  const upfrontTenderedNum = Number(upfrontTendered);
   const paymentTypeComplete = form.paid !== null;
   const upfrontComplete =
-    form.paid !== true || upfrontMethod === 'cash' || !!upfrontReference.trim();
+    form.paid !== true ||
+    (Number.isFinite(upfrontTenderedNum) &&
+      upfrontTenderedNum > 0 &&
+      (!quote || upfrontTenderedNum >= quote.total) &&
+      (upfrontMethod === 'cash' || !!upfrontReference.trim()));
+  const upfrontChange =
+    form.paid && quote && upfrontTendered.trim() !== '' && Number.isFinite(upfrontTenderedNum)
+      ? upfrontTenderedNum - quote.total
+      : null;
   const formComplete =
     customerComplete &&
     !!form.serviceId &&
@@ -275,16 +283,22 @@ export function OrderIntakeDrawer({ open, onClose, onCreated }) {
       nextErrors.paymentType = 'Choose how the customer will pay: upfront or on pickup.';
     }
 
-    // Upfront payment: tendered is fixed to the total (read-only), so only
-    // the non-cash reference still needs checking.
-    if (form.paid && upfrontMethod !== 'cash' && !upfrontReference.trim()) {
-      nextErrors.upfrontReference = 'Reference is required for non-cash payments.';
+    // Upfront payment: tendered must cover the total (excess becomes change)
+    if (form.paid) {
+      if (!upfrontTendered.trim() || !Number.isFinite(upfrontTenderedNum) || upfrontTenderedNum <= 0) {
+        nextErrors.upfrontTendered = 'Enter the amount received from the customer.';
+      } else if (quote && upfrontTenderedNum < quote.total) {
+        nextErrors.upfrontTendered = `Amount received is short by ${formatPeso(quote.total - upfrontTenderedNum)} — it must cover the total.`;
+      }
+      if (upfrontMethod !== 'cash' && !upfrontReference.trim()) {
+        nextErrors.upfrontReference = 'Reference is required for non-cash payments.';
+      }
     }
 
     setErrors(nextErrors);
     if (Object.keys(nextErrors).length) {
       // Scroll the drawer to the first invalid field (visual order) and focus it
-      const fieldOrder = ['walkinGivenName', 'walkinSurname', 'walkinPhone', 'serviceId', 'weightKg', 'paymentType', 'upfrontReference'];
+      const fieldOrder = ['walkinGivenName', 'walkinSurname', 'walkinPhone', 'serviceId', 'weightKg', 'paymentType', 'upfrontTendered', 'upfrontReference'];
       const firstInvalid = fieldOrder.find((field) => nextErrors[field]);
       const fieldDomIds = { walkinPhone: 'phone', paymentType: 'payment-type-upfront' };
       const fieldDomId = fieldDomIds[firstInvalid] || firstInvalid;
@@ -687,17 +701,23 @@ export function OrderIntakeDrawer({ open, onClose, onCreated }) {
 
           {form.paid && (
             <div className="mt-2 grid gap-3 rounded-panel border border-brand-line bg-brand-soft/50 px-4 py-3.5">
+              <div className="flex items-center justify-between gap-2">
+                <span className="text-[12px] font-medium text-muted">Payment amount</span>
+                <span className="tnum text-[15px] font-semibold text-ink">
+                  {quote ? formatPeso(quote.total) : '—'}
+                </span>
+              </div>
               <div className="grid gap-3 sm:grid-cols-2">
                 <Input
                   label={upfrontMethod === 'cash' ? 'Cash received from customer' : 'Amount received'}
                   name="upfrontTendered"
                   type="number"
                   inputMode="decimal"
-                  value={quote ? String(quote.total) : ''}
-                  readOnly
-                  className="cursor-not-allowed bg-cloth-2 text-ink-2"
-                  placeholder="0.00"
-                  helperText="Fixed to the order total — collected at the counter."
+                  value={upfrontTendered}
+                  onChange={(event) => setField('upfrontTendered', event.target.value)}
+                  error={errors.upfrontTendered}
+                  placeholder={quote ? formatPeso(quote.total) : '0.00'}
+                  helperText="Cash handed over — change is calculated from this."
                   required
                 />
                 <Select
@@ -723,6 +743,19 @@ export function OrderIntakeDrawer({ open, onClose, onCreated }) {
                 placeholder="Transaction / auth code"
                 required={upfrontMethod !== 'cash'}
               />
+              {upfrontChange !== null && upfrontTenderedNum > 0 && (
+                <p
+                  className={cn(
+                    'text-[12.5px] font-medium',
+                    upfrontChange >= 0 ? 'text-ready' : 'text-danger'
+                  )}
+                  role="status"
+                >
+                  {upfrontChange >= 0
+                    ? `Change to customer: ${formatPeso(upfrontChange)}`
+                    : `Short ${formatPeso(-upfrontChange)} — amount received must cover the total.`}
+                </p>
+              )}
             </div>
           )}
         </section>
