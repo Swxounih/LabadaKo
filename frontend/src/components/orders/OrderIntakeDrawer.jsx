@@ -50,6 +50,7 @@ export function OrderIntakeDrawer({ open, onClose, onCreated }) {
   const [customerSearch, setCustomerSearch] = useState('');
   const [customerResults, setCustomerResults] = useState([]);
   const [duplicateCustomer, setDuplicateCustomer] = useState(null);
+  const [showCustomerSearch, setShowCustomerSearch] = useState(false);
 
   const { mutate: createOrder, loading: creating, error: createError } = useMutation(ordersApi.create, {
     onSuccess: (order) => {
@@ -59,6 +60,7 @@ export function OrderIntakeDrawer({ open, onClose, onCreated }) {
       setCustomerSearch('');
       setCustomerResults([]);
       setDuplicateCustomer(null);
+      setShowCustomerSearch(false);
       onCreated?.(order);
       onClose?.();
     },
@@ -169,6 +171,7 @@ export function OrderIntakeDrawer({ open, onClose, onCreated }) {
     }));
     setDuplicateCustomer(null);
     setCustomerResults([]);
+    setShowCustomerSearch(false);
     setErrors((prev) => ({ ...prev, walkinGivenName: null, walkinSurname: null, walkinPhone: null }));
   };
 
@@ -182,6 +185,7 @@ export function OrderIntakeDrawer({ open, onClose, onCreated }) {
       walkinPhone: '',
     }));
     setDuplicateCustomer(null);
+    setShowCustomerSearch(false);
   };
 
   const searchCustomers = async () => {
@@ -303,10 +307,18 @@ export function OrderIntakeDrawer({ open, onClose, onCreated }) {
     >
       <form id="intake-form" onSubmit={handleSubmit} className="space-y-6">
         {/* Customer Section */}
-        <fieldset>
-          <legend className="mb-3 text-[13px] font-medium text-ink-2">Customer</legend>
+        <section aria-labelledby="intake-customer-heading">
+          <div className="mb-3 flex items-baseline gap-2">
+            <span className="flex h-5 w-5 shrink-0 translate-y-0.5 items-center justify-center rounded-full bg-brand-soft text-[11px] font-bold text-brand">
+              1
+            </span>
+            <h3 id="intake-customer-heading" className="text-[13.5px] font-semibold text-ink">
+              Customer
+            </h3>
+            <span className="text-[12px] text-muted">Who is dropping off?</span>
+          </div>
           <div className="space-y-3">
-            {form.customerId ? (
+            {form.customerId && (
               <div className="flex items-center justify-between gap-3 rounded-panel border border-brand-line bg-brand-soft px-3.5 py-2.5 text-[13px]">
                 <span className="font-medium text-ink">
                   Existing customer:{' '}
@@ -317,41 +329,9 @@ export function OrderIntakeDrawer({ open, onClose, onCreated }) {
                   Clear
                 </Button>
               </div>
-            ) : (
-              <div className="space-y-2">
-                <div className="flex items-end gap-2">
-                  <Input
-                    label="Existing customer (optional)"
-                    name="customerSearch"
-                    value={customerSearch}
-                    onChange={(event) => setCustomerSearch(event.target.value)}
-                    placeholder="Search name or phone"
-                    className="flex-1"
-                  />
-                  <Button type="button" variant="secondary" onClick={searchCustomers}>
-                    Search
-                  </Button>
-                </div>
-                {customerResults.length > 0 && (
-                  <ul className="divide-y divide-line rounded-panel border border-line bg-cloth px-3.5 text-[13px]">
-                    {customerResults.map((c) => (
-                      <li key={c.id}>
-                        <button
-                          type="button"
-                          onClick={() => applyCustomer(c)}
-                          className="flex w-full items-center justify-between gap-3 py-2.5 text-left hover:text-brand"
-                        >
-                          <span className="font-medium text-ink">{c.fullName}</span>
-                          <span className="text-muted">{c.phone || ''}</span>
-                        </button>
-                      </li>
-                    ))}
-                  </ul>
-                )}
-              </div>
             )}
 
-            {/* Walk-in name: three separate fields, middle name optional */}
+            {/* Name + phone: required fields first row, optional fields second */}
             <div className="grid gap-3 sm:grid-cols-2">
               <Input
                 label="Given name"
@@ -378,25 +358,23 @@ export function OrderIntakeDrawer({ open, onClose, onCreated }) {
                 value={form.walkinMiddleName}
                 onChange={(event) => setNameField('walkinMiddleName', event.target.value)}
                 placeholder="Santos"
-                className="sm:col-span-2"
+              />
+              <Input
+                label="Phone (optional)"
+                name="phone"
+                type="tel"
+                inputMode="numeric"
+                value={form.walkinPhone}
+                onChange={(event) => {
+                  setField('walkinPhone', formatPhPhone(event.target.value));
+                  if (duplicateCustomer) setDuplicateCustomer(null);
+                }}
+                onBlur={checkPhoneDuplicate}
+                error={errors.walkinPhone}
+                placeholder="0917 000 0000"
+                helperText="11-digit mobile, e.g. 0917 000 0000."
               />
             </div>
-
-            <Input
-              label="Phone"
-              name="phone"
-              type="tel"
-              inputMode="numeric"
-              value={form.walkinPhone}
-              onChange={(event) => {
-                setField('walkinPhone', formatPhPhone(event.target.value));
-                if (duplicateCustomer) setDuplicateCustomer(null);
-              }}
-              onBlur={checkPhoneDuplicate}
-              error={errors.walkinPhone}
-              placeholder="0917 000 0000"
-              helperText="11-digit mobile number (optional), e.g. 0917 000 0000."
-            />
             {duplicateCustomer && !form.customerId && (
               <p className="flex flex-wrap items-center gap-x-2 gap-y-1 rounded-panel border border-amber-300 bg-amber-50 px-3.5 py-2.5 text-[12.5px] text-amber-900" role="status">
                 <CircleAlert className="h-4 w-4 shrink-0" aria-hidden="true" />
@@ -413,11 +391,64 @@ export function OrderIntakeDrawer({ open, onClose, onCreated }) {
                 </button>
               </p>
             )}
+
+            {!form.customerId &&
+              (showCustomerSearch ? (
+                <div className="space-y-2 rounded-panel border border-dashed border-line px-3.5 py-3">
+                  <div className="flex items-end gap-2">
+                    <Input
+                      label="Existing customer"
+                      name="customerSearch"
+                      value={customerSearch}
+                      onChange={(event) => setCustomerSearch(event.target.value)}
+                      placeholder="Search name or phone"
+                      className="flex-1"
+                    />
+                    <Button type="button" variant="secondary" onClick={searchCustomers}>
+                      Search
+                    </Button>
+                  </div>
+                  {customerResults.length > 0 && (
+                    <ul className="divide-y divide-line rounded-panel border border-line bg-cloth px-3.5 text-[13px]">
+                      {customerResults.map((c) => (
+                        <li key={c.id}>
+                          <button
+                            type="button"
+                            onClick={() => applyCustomer(c)}
+                            className="flex w-full items-center justify-between gap-3 py-2.5 text-left hover:text-brand"
+                          >
+                            <span className="font-medium text-ink">{c.fullName}</span>
+                            <span className="text-muted">{c.phone || ''}</span>
+                          </button>
+                        </li>
+                      ))}
+                    </ul>
+                  )}
+                </div>
+              ) : (
+                <button
+                  type="button"
+                  onClick={() => setShowCustomerSearch(true)}
+                  className="w-full rounded-panel border border-dashed border-line px-3.5 py-2.5 text-left text-[12.5px] font-medium text-ink-2 transition-colors hover:border-line-strong hover:text-ink focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand/40"
+                >
+                  Use an existing customer
+                </button>
+              ))}
           </div>
-        </fieldset>
+        </section>
 
         {/* Service & Weight */}
-        <div className="grid gap-4 sm:grid-cols-2">
+        <section aria-labelledby="intake-service-heading" className="border-t border-line pt-5">
+          <div className="mb-3 flex items-baseline gap-2">
+            <span className="flex h-5 w-5 shrink-0 translate-y-0.5 items-center justify-center rounded-full bg-brand-soft text-[11px] font-bold text-brand">
+              2
+            </span>
+            <h3 id="intake-service-heading" className="text-[13.5px] font-semibold text-ink">
+              Service &amp; weight
+            </h3>
+            <span className="text-[12px] text-muted">The bag and the wash</span>
+          </div>
+          <div className="grid gap-4 sm:grid-cols-2">
           <Select
             label="Service"
             name="serviceId"
@@ -442,11 +473,22 @@ export function OrderIntakeDrawer({ open, onClose, onCreated }) {
               ? `Billed at the ${catalog.minKg || 3} kg minimum.`
               : undefined}
           />
-        </div>
+          </div>
+        </section>
 
-        {/* Add-ons */}
-        <fieldset>
-          <legend className="mb-2 text-[13px] font-medium text-ink-2">Add-ons</legend>
+        {/* Extras: add-ons + rush/payment options */}
+        <section aria-labelledby="intake-extras-heading" className="border-t border-line pt-5">
+          <div className="mb-3 flex items-baseline gap-2">
+            <span className="flex h-5 w-5 shrink-0 translate-y-0.5 items-center justify-center rounded-full bg-brand-soft text-[11px] font-bold text-brand">
+              3
+            </span>
+            <h3 id="intake-extras-heading" className="text-[13.5px] font-semibold text-ink">
+              Extras
+            </h3>
+            <span className="text-[12px] text-muted">Optional add-ons and payment timing</span>
+          </div>
+          <fieldset>
+            <legend className="mb-2 text-[12px] font-medium text-ink-2">Add-ons</legend>
           <div className="grid gap-2 sm:grid-cols-2">
             {addonOptions.map((a) => {
               const checked = form.addonIds.includes(a.id);
@@ -474,8 +516,9 @@ export function OrderIntakeDrawer({ open, onClose, onCreated }) {
           </div>
         </fieldset>
 
-        {/* Options: whole-card toggles, highlighted when selected */}
-        <div className="space-y-2">
+          {/* Options: whole-card toggles, highlighted when selected */}
+          <p className="mb-2 mt-4 text-[12px] font-medium text-ink-2">Rush &amp; payment</p>
+          <div className="space-y-2" role="group" aria-label="Rush and payment options">
           <button
             type="button"
             aria-pressed={form.rush}
@@ -530,17 +573,9 @@ export function OrderIntakeDrawer({ open, onClose, onCreated }) {
           </button>
         </div>
 
-        <Input
-          label="Notes"
-          name="notes"
-          as="textarea"
-          rows={2}
-          value={form.notes}
-          onChange={(event) => setField('notes', event.target.value)}
-          placeholder="Delicate items, stains to treat, instructions…"
-        />
+        </section>
 
-        {/* Price Breakdown */}
+        {/* Price Breakdown: directly after the pricing inputs */}
         <div className="rounded-panel border border-line bg-cloth">
           <div className="border-b border-line px-4 py-2.5">
             <p className="text-[12px] font-semibold uppercase tracking-[0.12em] text-muted">Price breakdown</p>
@@ -573,6 +608,16 @@ export function OrderIntakeDrawer({ open, onClose, onCreated }) {
             </div>
           )}
         </div>
+
+        <Input
+          label="Notes (optional)"
+          name="notes"
+          as="textarea"
+          rows={2}
+          value={form.notes}
+          onChange={(event) => setField('notes', event.target.value)}
+          placeholder="Delicate items, stains to treat, instructions…"
+        />
       </form>
     </Drawer>
   );
