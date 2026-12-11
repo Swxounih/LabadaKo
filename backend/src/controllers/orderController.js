@@ -37,7 +37,8 @@ module.exports = {
    * POST /api/orders
    * Create a new order
    * Body: customerId, walkinGivenName, walkinMiddleName, walkinSurname, walkinPhone,
-   *       serviceId, userId, weightKg, rush, addonIds[], paid, notes
+   *       serviceId, userId, weightKg, rush, addonIds[], paid, notes,
+   *       initialPayment { tenderedAmount, method, reference } (optional upfront payment)
    */
   async create(req, res, next) {
     try {
@@ -89,12 +90,14 @@ module.exports = {
   /**
    * POST /api/orders/:id/payments
    * Record a payment for an order
-   * Body: amount, method, reference, receivedBy, notes
+   * Body: amount, method, tenderedAmount (cash handed over), reference, notes
+   * receivedBy is taken from the session user, not the body.
    */
   async recordPayment(req, res, next) {
     try {
       const orderId = req.params.idNum;
-      const { amount, method, reference, receivedBy, notes } = req.body;
+      const { amount, method, tenderedAmount, reference, notes } = req.body;
+      const receivedBy = req.user?.id || req.body.receivedBy;
 
       if (!amount || amount <= 0) {
         return next({ message: 'Amount must be greater than 0', statusCode: 400 });
@@ -110,6 +113,7 @@ module.exports = {
         orderId,
         amount,
         method,
+        tenderedAmount,
         reference,
         receivedBy,
         notes,

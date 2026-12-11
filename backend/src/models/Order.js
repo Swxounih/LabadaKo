@@ -122,6 +122,7 @@ async function createOrder(orderData) {
     addonIds = [],
     paid = false,
     notes = '',
+    initialPayment = null,
   } = orderData;
 
   // Validate service exists and get current price
@@ -144,6 +145,21 @@ async function createOrder(orderData) {
     rush,
     addons: activeAddons.map(a => ({ code: a.code, price: a.price, type: a.type })),
   });
+
+  // Upfront payment collected at intake: applied amount is capped at the
+  // order total; any excess tendered becomes change due (server-computed).
+  let initialPaymentRow = null;
+  if (initialPayment) {
+    const tendered = round2(Number(initialPayment.tenderedAmount));
+    const applied = Math.min(tendered, price.total);
+    initialPaymentRow = {
+      amount: applied,
+      tenderedAmount: tendered,
+      changeDue: round2(tendered - applied),
+      method: initialPayment.method,
+      reference: initialPayment.reference || null,
+    };
+  }
 
   // Generate claim number
   const sequence = await getNextClaimSequence();
@@ -174,7 +190,7 @@ async function createOrder(orderData) {
         price.addonTotal,
         price.rushFee,
         price.total,
-        paid ? 1 : 0,
+        initialPaymentRow ? (initialPaymentRow.amount >= price.total ? 1 : 0) : paid ? 1 : 0,
         notes || '',
         createdAt,
       ]
@@ -195,6 +211,23 @@ async function createOrder(orderData) {
       'INSERT INTO order_status_history (order_id, status, changed_by, changed_at) VALUES (?, ?, ?, ?)',
       [orderId, 'received', userId, createdAt]
     );
+
+    // Record the upfront payment in the same transaction
+    if (initialPaymentRow) {
+      await conn.execute(
+        `INSERT INTO payments (order_id, amount, tendered_amount, change_due, method, reference, received_by)
+         VALUES (?, ?, ?, ?, ?, ?, ?)`,
+        [
+          orderId,
+          initialPaymentRow.amount,
+          initialPaymentRow.tenderedAmount,
+          initialPaymentRow.changeDue,
+          initialPaymentRow.method,
+          initialPaymentRow.reference,
+          userId,
+        ]
+      );
+    }
 
     // Return full order
     const [row] = await conn.query(
@@ -463,14 +496,16 @@ async function markPaid(id) {
  * Record a payment
  */
 async function recordPayment(paymentData) {
-  const { orderId, amount, method, reference, receivedBy, notes } = paymentData;
+  const { orderId, amount, tenderedAmount, method, reference, receivedBy, notes } = paymentData;
+  const tendered = tenderedAmount === undefined || tenderedAmount === null ? null : round2(Number(tenderedAmount));
+  const changeDue = tendered === null ? null : round2(tendered - Number(amount));
 
   return transaction(async (conn) => {
     // Insert payment
     const [result] = await conn.execute(
-      `INSERT INTO payments (order_id, amount, method, reference, received_by, notes)
-       VALUES (?, ?, ?, ?, ?, ?)`,
-      [orderId, amount, method, reference || null, receivedBy, notes || null]
+      `INSERT INTO payments (order_id, amount, tendered_amount, change_due, method, reference, received_by, notes)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
+      [orderId, amount, tendered, changeDue, method, reference || null, receivedBy, notes || null]
     );
     const paymentId = result.insertId;
 
@@ -520,6 +555,8 @@ async function getOrderPayments(orderId) {
     id: r.id,
     orderId: r.order_id,
     amount: parseFloat(r.amount),
+    tenderedAmount: r.tendered_amount === null || r.tendered_amount === undefined ? null : parseFloat(r.tendered_amount),
+    changeDue: r.change_due === null || r.change_due === undefined ? null : parseFloat(r.change_due),
     method: r.method,
     reference: r.reference,
     receivedBy: r.received_by ? {

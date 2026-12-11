@@ -8,6 +8,8 @@ const { STATUSES, isValidTransition } = require('../utils/status');
 const { badRequest, notFound } = require('../middleware/errorHandler');
 const { round2 } = require('../utils/pricing');
 
+const PAYMENT_METHODS = ['cash', 'ewallet', 'bank_transfer', 'card', 'other'];
+
 /**
  * Create order service
  * @returns {Object} Order service methods
@@ -48,7 +50,8 @@ function createOrderService() {
         rush = false,
         addonIds = [],
         paid = false,
-        notes = ''
+        notes = '',
+        initialPayment = null
       } = input || {};
 
       // Validation
@@ -66,6 +69,24 @@ function createOrderService() {
         }
         normalizedWalkinPhone = digits;
       }
+
+      // Upfront payment collected at intake (recorded atomically with the order)
+      let normalizedInitialPayment = null;
+      if (initialPayment) {
+        const method = initialPayment.method || 'cash';
+        if (!PAYMENT_METHODS.includes(method)) {
+          throw badRequest(`Invalid payment method: ${method}`);
+        }
+        const tenderedAmount = round2(Number(initialPayment.tenderedAmount));
+        if (!Number.isFinite(tenderedAmount) || tenderedAmount <= 0) {
+          throw badRequest('Amount received must be greater than 0');
+        }
+        const reference = String(initialPayment.reference || '').trim() || null;
+        if (method !== 'cash' && !reference) {
+          throw badRequest('Payment reference is required for non-cash payments');
+        }
+        normalizedInitialPayment = { tenderedAmount, method, reference };
+      }
       if (!serviceId) throw badRequest('Service is required');
       if (!userId) throw badRequest('User ID is required');
       if (!weightKg || weightKg <= 0) throw badRequest('Weight must be greater than 0');
@@ -82,7 +103,8 @@ function createOrderService() {
         rush: !!rush,
         addonIds,
         paid: !!paid,
-        notes
+        notes,
+        initialPayment: normalizedInitialPayment
       });
 
       return withDetails(order);
@@ -148,17 +170,49 @@ function createOrderService() {
      * @returns {Promise<Object>} Updated order with payment
      */
     async recordPayment(input) {
-      const { orderId, amount, method, reference, receivedBy, notes } = input || {};
+      const { orderId, amount, method, tenderedAmount, reference, receivedBy, notes } = input || {};
 
       if (!orderId) throw badRequest('Order ID is required');
-      if (!amount || amount <= 0) throw badRequest('Amount must be greater than 0');
-      if (!method) throw badRequest('Payment method is required');
+      const appliedAmount = round2(Number(amount));
+      if (!Number.isFinite(appliedAmount) || appliedAmount <= 0) {
+        throw badRequest('Amount must be greater than 0');
+      }
+      if (!PAYMENT_METHODS.includes(method)) {
+        throw badRequest('A valid payment method is required');
+      }
       if (!receivedBy) throw badRequest('Received by user ID is required');
+      if (method !== 'cash' && !String(reference || '').trim()) {
+        throw badRequest('Payment reference is required for non-cash payments');
+      }
 
       const order = await Order.findById(orderId);
       if (!order) throw notFound('Order not found');
 
-      const payment = await Order.recordPayment({ orderId, amount, method, reference, receivedBy, notes });
+      const existingPayments = await Order.getOrderPayments(orderId);
+      const paidSoFar = existingPayments.reduce((sum, p) => sum + (Number(p.amount) || 0), 0);
+      const remaining = round2(Number(order.total) - paidSoFar);
+      if (appliedAmount > remaining) {
+        throw badRequest('Payment exceeds the remaining balance');
+      }
+
+      // Cash tendered must cover the applied amount; non-cash is exact by definition
+      let tendered = appliedAmount;
+      if (method === 'cash' && tenderedAmount !== undefined && tenderedAmount !== null && tenderedAmount !== '') {
+        tendered = round2(Number(tenderedAmount));
+        if (!Number.isFinite(tendered) || tendered < appliedAmount) {
+          throw badRequest('Amount received must be at least the payment amount');
+        }
+      }
+
+      const payment = await Order.recordPayment({
+        orderId,
+        amount: appliedAmount,
+        tenderedAmount: tendered,
+        method,
+        reference: String(reference || '').trim() || null,
+        receivedBy,
+        notes,
+      });
       const updatedOrder = await Order.findById(orderId);
       return { order: await withDetails(updatedOrder), payment };
     },

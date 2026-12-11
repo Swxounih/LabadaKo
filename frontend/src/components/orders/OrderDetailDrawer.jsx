@@ -27,6 +27,7 @@ export function OrderDetailDrawer({ order, open, onClose, onChanged }) {
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState(null);
   const [payAmount, setPayAmount] = useState('');
+  const [payTendered, setPayTendered] = useState('');
   const [payMethod, setPayMethod] = useState('cash');
   const [payReference, setPayReference] = useState('');
 
@@ -133,9 +134,26 @@ export function OrderDetailDrawer({ order, open, onClose, onChanged }) {
       setError(`Amount exceeds the remaining balance of ${formatPeso(remaining)}.`);
       return;
     }
+    // Tendered (cash handed over) must cover the applied amount; change is computed from it
+    let tenderedAmount = amount;
+    if (payMethod === 'cash') {
+      if (payTendered.trim() === '') {
+        setError('Enter the amount received from the customer.');
+        return;
+      }
+      tenderedAmount = Number(payTendered);
+      if (!Number.isFinite(tenderedAmount) || tenderedAmount < amount) {
+        setError('Amount received must be at least the payment amount.');
+        return;
+      }
+    } else if (!payReference.trim()) {
+      setError('Reference is required for non-cash payments.');
+      return;
+    }
     runAction(() =>
       ordersApi.recordPayment(detail.id, {
         amount,
+        tenderedAmount,
         method: payMethod,
         reference: payReference.trim() || null,
         receivedBy: user.id,
@@ -149,6 +167,19 @@ export function OrderDetailDrawer({ order, open, onClose, onChanged }) {
   const next = getNextStatus(normalized.status);
   const currentIndex = STATUS_ORDER.indexOf(normalized.status);
   const historyByStatus = new Map((normalized.history || []).map((entry) => [entry.status, entry]));
+
+  const remainingBalance = Math.max(0, normalized.total - normalized.paidAmount);
+  const payAmountNum = payAmount.trim() === '' ? remainingBalance : Number(payAmount);
+  const tenderedNum = Number(payTendered);
+  const payChange =
+    payTendered.trim() !== '' && Number.isFinite(tenderedNum) ? tenderedNum - payAmountNum : null;
+  const canRecord =
+    !!user?.id &&
+    Number.isFinite(payAmountNum) &&
+    payAmountNum > 0 &&
+    payAmountNum <= remainingBalance &&
+    (payMethod !== 'cash' || (payTendered.trim() !== '' && tenderedNum >= payAmountNum)) &&
+    (payMethod === 'cash' || !!payReference.trim());
 
   return (
     <>
@@ -175,7 +206,13 @@ export function OrderDetailDrawer({ order, open, onClose, onChanged }) {
                 </Button>
               )}
               {!normalized.paid && (
-                <Button variant="secondary" onClick={recordPayment} loading={busy}>
+                <Button
+                  variant="secondary"
+                  onClick={recordPayment}
+                  loading={busy}
+                  aria-disabled={!canRecord}
+                  className={canRecord ? undefined : 'cursor-not-allowed opacity-50'}
+                >
                   <CreditCard className="h-4 w-4" aria-hidden="true" />
                   Record payment
                 </Button>
@@ -344,6 +381,12 @@ export function OrderDetailDrawer({ order, open, onClose, onChanged }) {
                       <span className="font-medium text-ink">{formatPeso(p.amount)}</span>
                       <span className="text-muted"> · {p.method}</span>
                       {p.reference && <span className="text-muted"> · {p.reference}</span>}
+                      {p.tenderedAmount != null && (
+                        <span className="text-muted"> · received {formatPeso(p.tenderedAmount)}</span>
+                      )}
+                      {p.changeDue > 0 && (
+                        <span className="text-muted"> · change {formatPeso(p.changeDue)}</span>
+                      )}
                     </span>
                     <span className="text-right text-[12px] text-muted">
                       {p.receivedBy?.fullName || p.receivedBy?.username || ''}
@@ -384,14 +427,49 @@ export function OrderDetailDrawer({ order, open, onClose, onChanged }) {
                     ]}
                   />
                 </div>
+                {payMethod === 'cash' && (
+                  <Input
+                    label="Amount received"
+                    name="payTendered"
+                    type="number"
+                    inputMode="decimal"
+                    value={payTendered}
+                    onChange={(e) => setPayTendered(e.target.value)}
+                    placeholder={formatPeso(Math.max(0, normalized.total - normalized.paidAmount))}
+                    helperText="Cash handed over by the customer."
+                    required
+                  />
+                )}
                 <Input
-                  label="Reference (optional)"
+                  label={payMethod === 'cash' ? 'Reference (optional)' : 'Reference'}
                   name="payReference"
                   value={payReference}
                   onChange={(e) => setPayReference(e.target.value)}
                   placeholder="Transaction / auth code"
+                  required={payMethod !== 'cash'}
                 />
-                <Button onClick={recordPayment} loading={busy} className="justify-self-start">
+                {payMethod === 'cash' && payChange !== null && (
+                  <p
+                    className={cn(
+                      'text-[12.5px] font-medium',
+                      payChange >= 0 ? 'text-ready' : 'text-danger'
+                    )}
+                    role="status"
+                  >
+                    {payChange >= 0
+                      ? `Change to customer: ${formatPeso(payChange)}`
+                      : `Short ${formatPeso(-payChange)} — amount received is less than the payment amount.`}
+                  </p>
+                )}
+                {payMethod !== 'cash' && (
+                  <p className="text-[12px] text-muted">Exact amount — no change for non-cash payments.</p>
+                )}
+                <Button
+                  onClick={recordPayment}
+                  loading={busy}
+                  aria-disabled={!canRecord}
+                  className={cn('justify-self-start', !canRecord && 'cursor-not-allowed opacity-50')}
+                >
                   <CreditCard className="h-4 w-4" aria-hidden="true" />
                   Record payment
                 </Button>

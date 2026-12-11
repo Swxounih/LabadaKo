@@ -51,6 +51,9 @@ export function OrderIntakeDrawer({ open, onClose, onCreated }) {
   const [customerResults, setCustomerResults] = useState([]);
   const [duplicateCustomer, setDuplicateCustomer] = useState(null);
   const [showCustomerSearch, setShowCustomerSearch] = useState(false);
+  const [upfrontTendered, setUpfrontTendered] = useState('');
+  const [upfrontMethod, setUpfrontMethod] = useState('cash');
+  const [upfrontReference, setUpfrontReference] = useState('');
 
   const { mutate: createOrder, loading: creating, error: createError } = useMutation(ordersApi.create, {
     onSuccess: (order) => {
@@ -61,6 +64,9 @@ export function OrderIntakeDrawer({ open, onClose, onCreated }) {
       setCustomerResults([]);
       setDuplicateCustomer(null);
       setShowCustomerSearch(false);
+      setUpfrontTendered('');
+      setUpfrontMethod('cash');
+      setUpfrontReference('');
       onCreated?.(order);
       onClose?.();
     },
@@ -89,7 +95,18 @@ export function OrderIntakeDrawer({ open, onClose, onCreated }) {
   const customerComplete =
     !!form.customerId || (!!form.walkinGivenName.trim() && !!form.walkinSurname.trim());
   const phoneComplete = !form.walkinPhone.trim() || isValidPhMobile(form.walkinPhone);
-  const formComplete = customerComplete && !!form.serviceId && hasWeight && phoneComplete;
+  const upfrontTenderedNum = Number(upfrontTendered);
+  const upfrontComplete =
+    !form.paid ||
+    (Number.isFinite(upfrontTenderedNum) &&
+      upfrontTenderedNum > 0 &&
+      (upfrontMethod === 'cash' || !!upfrontReference.trim()));
+  const upfrontChange =
+    form.paid && quote && upfrontTendered.trim() !== '' && Number.isFinite(upfrontTenderedNum)
+      ? upfrontTenderedNum - quote.total
+      : null;
+  const formComplete =
+    customerComplete && !!form.serviceId && hasWeight && phoneComplete && upfrontComplete;
   const canSubmit = formComplete && !!quote && !creating;
 
   useEffect(() => {
@@ -249,10 +266,21 @@ export function OrderIntakeDrawer({ open, onClose, onCreated }) {
       nextErrors.serviceId = 'Select a service.';
     }
 
+    // Upfront payment: amount received is required (partial upfront is allowed;
+    // tendered below the total records a partial payment, excess becomes change)
+    if (form.paid) {
+      if (!upfrontTendered.trim() || !Number.isFinite(upfrontTenderedNum) || upfrontTenderedNum <= 0) {
+        nextErrors.upfrontTendered = 'Enter the amount received from the customer.';
+      }
+      if (upfrontMethod !== 'cash' && !upfrontReference.trim()) {
+        nextErrors.upfrontReference = 'Reference is required for non-cash payments.';
+      }
+    }
+
     setErrors(nextErrors);
     if (Object.keys(nextErrors).length) {
       // Scroll the drawer to the first invalid field (visual order) and focus it
-      const fieldOrder = ['walkinGivenName', 'walkinSurname', 'walkinPhone', 'serviceId', 'weightKg'];
+      const fieldOrder = ['walkinGivenName', 'walkinSurname', 'walkinPhone', 'serviceId', 'weightKg', 'upfrontTendered', 'upfrontReference'];
       const firstInvalid = fieldOrder.find((field) => nextErrors[field]);
       const fieldDomId = firstInvalid === 'walkinPhone' ? 'phone' : firstInvalid;
       const el = fieldDomId && document.getElementById(fieldDomId);
@@ -283,7 +311,16 @@ export function OrderIntakeDrawer({ open, onClose, onCreated }) {
       weightKg: weight,
       rush: form.rush,
       addonIds: form.addonIds,
-      paid: form.paid,
+      // Upfront cash is recorded server-side as a real payment row (atomic with
+      // the order); the paid flag derives from it, so don't send paid:true here.
+      paid: false,
+      initialPayment: form.paid
+        ? {
+            tenderedAmount: upfrontTenderedNum,
+            method: upfrontMethod,
+            reference: upfrontReference.trim() || null,
+          }
+        : undefined,
       notes: form.notes.trim(),
     };
 
@@ -605,8 +642,61 @@ export function OrderIntakeDrawer({ open, onClose, onCreated }) {
             </span>
             {form.paid && <Check className="h-4 w-4 shrink-0 text-brand" aria-hidden="true" />}
           </button>
-        </div>
+          </div>
 
+          {form.paid && (
+            <div className="mt-2 grid gap-3 rounded-panel border border-brand-line bg-brand-soft/50 px-4 py-3.5">
+              <div className="grid gap-3 sm:grid-cols-2">
+                <Input
+                  label="Amount received"
+                  name="upfrontTendered"
+                  type="number"
+                  inputMode="decimal"
+                  value={upfrontTendered}
+                  onChange={(event) => setField('upfrontTendered', event.target.value)}
+                  error={errors.upfrontTendered}
+                  placeholder={quote ? formatPeso(quote.total) : '0.00'}
+                  helperText="Cash handed over by the customer."
+                  required
+                />
+                <Select
+                  label="Method"
+                  name="upfrontMethod"
+                  value={upfrontMethod}
+                  onChange={(event) => setField('upfrontMethod', event.target.value)}
+                  options={[
+                    { value: 'cash', label: 'Cash' },
+                    { value: 'ewallet', label: 'E-wallet' },
+                    { value: 'bank_transfer', label: 'Bank transfer' },
+                    { value: 'card', label: 'Card' },
+                    { value: 'other', label: 'Other' },
+                  ]}
+                />
+              </div>
+              <Input
+                label={upfrontMethod === 'cash' ? 'Reference (optional)' : 'Reference'}
+                name="upfrontReference"
+                value={upfrontReference}
+                onChange={(event) => setField('upfrontReference', event.target.value)}
+                error={errors.upfrontReference}
+                placeholder="Transaction / auth code"
+                required={upfrontMethod !== 'cash'}
+              />
+              {upfrontChange !== null && upfrontTenderedNum > 0 && (
+                <p
+                  className={cn(
+                    'text-[12.5px] font-medium',
+                    upfrontChange >= 0 ? 'text-ready' : 'text-ink-2'
+                  )}
+                  role="status"
+                >
+                  {upfrontChange >= 0
+                    ? `Change to customer: ${formatPeso(upfrontChange)}`
+                    : `Partial upfront payment — remaining balance ${formatPeso(-upfrontChange)}.`}
+                </p>
+              )}
+            </div>
+          )}
         </section>
 
         {/* Price Breakdown: directly after the pricing inputs */}
