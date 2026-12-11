@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { useSearchParams } from 'react-router-dom';
-import { Plus, Search, UserPlus, X, Shield } from 'lucide-react';
+import { Plus, Search, UserPlus, X, Shield, KeyRound } from 'lucide-react';
 import { employeesApi } from '../services/api';
 import { useApi } from '../hooks';
 import { Button, Drawer, EmptyState, Input, PageHeader, Select, Skeleton, Switch, Table } from '../components/ui';
@@ -184,6 +184,94 @@ function EmployeeDrawer({ employee, open, onClose, onSaved }) {
   );
 }
 
+function ResetPasswordDrawer({ employee, open, onClose }) {
+  const [form, setForm] = useState({ newPassword: '', confirmPassword: '' });
+  const [errors, setErrors] = useState({});
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState(null);
+  const [done, setDone] = useState(false);
+
+  const handleSubmit = async (e) => {
+    e.preventDefault();
+    const nextErrors = {};
+    if (!form.newPassword) nextErrors.newPassword = 'Enter a new password.';
+    else if (form.newPassword.length < 8) nextErrors.newPassword = 'Password must be at least 8 characters.';
+    if (form.newPassword !== form.confirmPassword) {
+      nextErrors.confirmPassword = 'Passwords do not match.';
+    }
+    setErrors(nextErrors);
+    if (Object.keys(nextErrors).length) return;
+
+    setBusy(true);
+    setError(null);
+    try {
+      await employeesApi.changePassword(employee.id, form.newPassword);
+      setDone(true);
+    } catch (err) {
+      setError(err.message);
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  return (
+    <Drawer
+      open={open}
+      onClose={onClose}
+      title="Reset password"
+      description={`Set a new temporary password for ${employee.fullName}. Share it privately — they will use it at their next sign-in.`}
+      footer={
+        <div className="flex items-center justify-end gap-2">
+          {error && <p className="text-[12.5px] text-danger" role="alert">{error}</p>}
+          <Button variant="secondary" onClick={onClose} disabled={busy}>
+            {done ? 'Done' : 'Cancel'}
+          </Button>
+          {!done && (
+            <Button type="submit" form="reset-password-form" loading={busy} disabled={busy}>
+              <KeyRound className="h-4 w-4" aria-hidden="true" />
+              Reset password
+            </Button>
+          )}
+        </div>
+      }
+    >
+      <form id="reset-password-form" onSubmit={handleSubmit} className="space-y-4">
+        {done ? (
+          <p className="rounded-panel border border-line bg-cloth px-4 py-3.5 text-[13px] text-ink-2" role="status">
+            Password reset for <strong className="text-ink">{employee.fullName}</strong>. Tell them to
+            sign in with the new password (and change it from their Profile afterwards).
+          </p>
+        ) : (
+          <>
+            <Input
+              label="New temporary password"
+              name="newPassword"
+              type="password"
+              autoComplete="new-password"
+              value={form.newPassword}
+              onChange={(e) => setForm((p) => ({ ...p, newPassword: e.target.value }))}
+              error={errors.newPassword}
+              helperText="At least 8 characters."
+              autoFocus
+              required
+            />
+            <Input
+              label="Confirm new password"
+              name="confirmPassword"
+              type="password"
+              autoComplete="new-password"
+              value={form.confirmPassword}
+              onChange={(e) => setForm((p) => ({ ...p, confirmPassword: e.target.value }))}
+              error={errors.confirmPassword}
+              required
+            />
+          </>
+        )}
+      </form>
+    </Drawer>
+  );
+}
+
 export function Employees() {
   const [searchParams, setSearchParams] = useSearchParams();
   const searchRef = useRef(null);
@@ -238,6 +326,8 @@ export function Employees() {
 
   const [selected, setSelected] = useState(null);
   const [drawerOpen, setDrawerOpen] = useState(false);
+  const [resetTarget, setResetTarget] = useState(null);
+  const [resetOpen, setResetOpen] = useState(false);
 
   const handleSaved = () => {
     setDrawerOpen(false);
@@ -338,9 +428,14 @@ export function Employees() {
               </span>
             )},
             { key: 'actions', header: '', align: 'right', className: 'no-print', render: (_, row) => (
-              <Button variant="ghost" size="sm" onClick={() => { setSelected(row); setDrawerOpen(true); }}>
-                Edit
-              </Button>
+              <span className="inline-flex items-center gap-1">
+                <Button variant="ghost" size="sm" onClick={() => { setSelected(row); setDrawerOpen(true); }}>
+                  Edit
+                </Button>
+                <Button variant="ghost" size="sm" onClick={() => { setResetTarget(row); setResetOpen(true); }}>
+                  Reset password
+                </Button>
+              </span>
             )},
           ]}
           data={employees.map(e => ({ ...e, id: e.id }))}
@@ -389,6 +484,15 @@ export function Employees() {
         onClose={() => { setDrawerOpen(false); setSelected(null); }}
         onSaved={handleSaved}
       />
+
+      {resetOpen && resetTarget && (
+        <ResetPasswordDrawer
+          key={resetTarget.id}
+          employee={resetTarget}
+          open={resetOpen}
+          onClose={() => { setResetOpen(false); setResetTarget(null); }}
+        />
+      )}
     </div>
   );
 }

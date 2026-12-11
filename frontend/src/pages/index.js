@@ -9,3 +9,4 @@ export { default as Customers } from './Customers';
 export { default as Employees } from './Employees';
 export { default as Services } from './Services';
 export { default as Settings } from './Settings';
+export { default as Profile } from './Profile';

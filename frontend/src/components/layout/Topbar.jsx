@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from 'react';
 import { Link, useNavigate } from 'react-router-dom';
-import { Menu, Plus, Search, LogOut, ChevronDown } from 'lucide-react';
+import { Menu, Plus, Search, LogOut, ChevronDown, User } from 'lucide-react';
 import { Logo } from '../ui';
 
 /**
@@ -142,6 +142,14 @@ export function Topbar({ onOpenNav, user, onLogout }) {
                   <p className="text-sm font-medium text-ink">{user?.fullName || 'Staff'}</p>
                   <p className="text-xs text-muted capitalize">{userRole.toLowerCase()}</p>
                 </div>
+                <Link
+                  to="/profile"
+                  onClick={() => setUserMenuOpen(false)}
+                  className="flex items-center gap-2 px-3 py-2 text-[13.5px] text-ink-2 hover:bg-cloth-2 hover:text-ink"
+                >
+                  <User className="h-4 w-4" />
+                  Profile
+                </Link>
                 <button
                   type="button"
                   onClick={handleLogout}

@@ -91,6 +91,12 @@ export const authApi = {
 
   // GET /api/auth/me
   me: () => api.get('/auth/me'),
+
+  // PATCH /api/auth/me (own name fields only)
+  updateMe: (data) => api.patch('/auth/me', data),
+
+  // POST /api/auth/change-password
+  changeMyPassword: (data) => api.post('/auth/change-password', data),
 };
 
 /**

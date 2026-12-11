@@ -102,6 +102,7 @@ module.exports = {
       const id = req.params.idNum;
       const { newPassword } = req.body;
       if (!newPassword) return next(badRequest('New password is required'));
+      if (newPassword.length < 8) return next(badRequest('Password must be at least 8 characters'));
       await User.changePassword(id, newPassword);
       res.json({ success: true });
     } catch (err) {
