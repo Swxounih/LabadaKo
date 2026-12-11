@@ -443,24 +443,32 @@ export function OrderDetailDrawer({ order, open, onClose, onChanged }) {
 
             {!normalized.paid && (
               <div className="mt-3 grid gap-3 rounded-panel border border-line bg-cloth-2/50 px-4 py-3.5">
+                <div className="flex items-center justify-between gap-2">
+                  <span className="text-[12px] font-medium text-muted">Payment amount</span>
+                  <span className="tnum text-[15px] font-semibold text-ink">
+                    {formatPeso(remainingBalance)}
+                  </span>
+                </div>
                 <div className="grid gap-3 sm:grid-cols-2">
-                  <Input
-                    label="Payment amount"
-                    name="payAmount"
-                    type="number"
-                    inputMode="decimal"
-                    value={payAmount}
-                    onChange={(e) => setPayAmount(e.target.value)}
-                    readOnly
-                    className="cursor-not-allowed bg-cloth-2 text-ink-2"
-                    placeholder={formatPeso(Math.max(0, normalized.total - normalized.paidAmount))}
-                    helperText="Remaining balance due — applied in full."
-                  />
+                  {payMethod === 'cash' && (
+                    <Input
+                      label="Cash received from customer"
+                      name="payTendered"
+                      type="number"
+                      inputMode="decimal"
+                      value={payTendered}
+                      onChange={(e) => setPayTendered(e.target.value)}
+                      placeholder={formatPeso(Math.max(0, normalized.total - normalized.paidAmount))}
+                      helperText="Cash handed over — change is calculated from this."
+                      required
+                    />
+                  )}
                   <Select
                     label="Payment method"
                     name="payMethod"
                     value={payMethod}
                     onChange={(e) => setPayMethod(e.target.value)}
+                    className={payMethod === 'cash' ? undefined : 'sm:col-span-2'}
                     options={[
                       { value: 'cash', label: 'Cash' },
                       { value: 'ewallet', label: 'E-wallet' },
@@ -470,19 +478,6 @@ export function OrderDetailDrawer({ order, open, onClose, onChanged }) {
                     ]}
                   />
                 </div>
-                {payMethod === 'cash' && (
-                  <Input
-                    label="Cash received from customer"
-                    name="payTendered"
-                    type="number"
-                    inputMode="decimal"
-                    value={payTendered}
-                    onChange={(e) => setPayTendered(e.target.value)}
-                    placeholder={formatPeso(Math.max(0, normalized.total - normalized.paidAmount))}
-                    helperText="Cash handed over — change is calculated from this."
-                    required
-                  />
-                )}
                 <Input
                   label={payMethod === 'cash' ? 'Reference number (optional)' : 'Reference number'}
                   name="payReference"
