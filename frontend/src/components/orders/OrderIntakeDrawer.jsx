@@ -3,7 +3,7 @@ import { Check, CircleAlert, Plus } from 'lucide-react';
 import { catalogApi, customersApi, ordersApi } from '../../services/api';
 import { useMutation } from '../../hooks';
 import { useAuth } from '../../hooks/useAuth';
-import { Button, Drawer, Input, Select, Switch } from '../ui';
+import { Button, Drawer, Input, Select } from '../ui';
 import { cn, formatPeso } from '../../utils';
 
 /** Philippine mobile: 11 digits starting 09, displayed as 0900 000 000 (4-3-4). */
@@ -451,44 +451,83 @@ export function OrderIntakeDrawer({ open, onClose, onCreated }) {
             {addonOptions.map((a) => {
               const checked = form.addonIds.includes(a.id);
               return (
-                <label
+                <button
                   key={a.id}
+                  type="button"
+                  aria-pressed={checked}
+                  onClick={() => toggleAddon(a.id)}
                   className={cn(
-                    'flex cursor-pointer items-center gap-2.5 rounded-field border px-3 py-2.5 text-[13px] transition-colors',
+                    'flex w-full cursor-pointer items-center gap-2.5 rounded-field border px-3 py-2.5 text-left text-[13px] transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand/40',
                     checked
-                      ? 'border-brand-line bg-brand-soft text-ink'
+                      ? 'border-brand bg-brand-soft text-ink'
                       : 'border-line bg-cloth text-ink-2 hover:border-line-strong'
                   )}
                 >
-                  <input
-                    type="checkbox"
-                    checked={checked}
-                    onChange={() => toggleAddon(a.id)}
-                    className="h-3.5 w-3.5 accent-[var(--color-brand)]"
-                  />
                   <span className="flex-1">{a.name}</span>
-                  <span className="tnum text-[12px] text-muted">+{formatPeso(a.price)}</span>
-                </label>
+                  {checked && <Check className="h-4 w-4 shrink-0 text-brand" aria-hidden="true" />}
+                  <span className={cn('tnum text-[12px]', checked ? 'text-ink-2' : 'text-muted')}>
+                    +{formatPeso(a.price)}
+                  </span>
+                </button>
               );
             })}
           </div>
         </fieldset>
 
-        {/* Options */}
-        <div className="space-y-4 rounded-panel border border-line bg-cloth-2/50 px-4 py-3.5">
-          <Switch
-            checked={form.rush}
-            onChange={(value) => setField('rush', value)}
-            label="Rush / same-day"
-            description={`Adds ${catalog ? Math.round((catalog.rushSurcharge || 0.25) * 100) : 25}% to the base price.`}
-          />
-          <div className="h-px bg-line" aria-hidden="true" />
-          <Switch
-            checked={form.paid}
-            onChange={(value) => setField('paid', value)}
-            label="Paid upfront"
-            description="Leave off if the customer pays on pickup."
-          />
+        {/* Options: whole-card toggles, highlighted when selected */}
+        <div className="space-y-2">
+          <button
+            type="button"
+            aria-pressed={form.rush}
+            onClick={() => setField('rush', !form.rush)}
+            className={cn(
+              'flex w-full items-center justify-between gap-3 rounded-panel border px-4 py-3 text-left transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand/40',
+              form.rush
+                ? 'border-brand bg-brand-soft'
+                : 'border-line bg-cloth-2/50 hover:border-line-strong'
+            )}
+          >
+            <span>
+              <span
+                className={cn(
+                  'block text-[13.5px] font-medium',
+                  form.rush ? 'text-ink' : 'text-ink-2'
+                )}
+              >
+                Rush / same-day
+              </span>
+              <span className="mt-0.5 block text-[12px] text-muted">
+                {`Adds ${catalog ? Math.round((catalog.rushSurcharge || 0.25) * 100) : 25}% to the base price.`}
+              </span>
+            </span>
+            {form.rush && <Check className="h-4 w-4 shrink-0 text-brand" aria-hidden="true" />}
+          </button>
+          <button
+            type="button"
+            aria-pressed={form.paid}
+            onClick={() => setField('paid', !form.paid)}
+            className={cn(
+              'flex w-full items-center justify-between gap-3 rounded-panel border px-4 py-3 text-left transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand/40',
+              form.paid
+                ? 'border-brand bg-brand-soft'
+                : 'border-line bg-cloth-2/50 hover:border-line-strong'
+            )}
+          >
+            <span>
+              <span
+                className={cn(
+                  'block text-[13.5px] font-medium',
+                  form.paid ? 'text-ink' : 'text-ink-2'
+                )}
+              >
+                Paid upfront
+              </span>
+              <span className="mt-0.5 block text-[12px] text-muted">
+                Leave off if the customer pays on pickup.
+              </span>
+            </span>
+            {form.paid && <Check className="h-4 w-4 shrink-0 text-brand" aria-hidden="true" />}
+          </button>
         </div>
 
         <Input
