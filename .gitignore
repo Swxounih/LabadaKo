@@ -55,6 +55,6 @@ coverage/
 tmp/
 
 # Session/debug artifacts (never commit)
-cookies.txt
+cookies*.txt
 test-results/
 debug-login.png

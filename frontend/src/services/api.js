@@ -159,6 +159,115 @@ export const reportsApi = {
 };
 
 /**
+ * Customers API
+ */
+export const customersApi = {
+  // GET /api/customers
+  list: (params = {}) => api.get('/customers', params),
+
+  // GET /api/customers/:id
+  get: (id) => api.get(`/customers/${id}`),
+
+  // POST /api/customers
+  create: (data) => api.post('/customers', data),
+
+  // PATCH /api/customers/:id
+  update: (id, data) => api.patch(`/customers/${id}`, data),
+
+  // GET /api/customers/search/phone/:phone
+  findByPhone: (phone) => api.get(`/customers/search/phone/${encodeURIComponent(phone)}`),
+};
+
+/**
+ * Employees API
+ */
+export const employeesApi = {
+  // GET /api/employees
+  list: (params = {}) => api.get('/employees', params),
+
+  // GET /api/employees/:id
+  get: (id) => api.get(`/employees/${id}`),
+
+  // POST /api/employees
+  create: (data) => api.post('/employees', data),
+
+  // PATCH /api/employees/:id
+  update: (id, data) => api.patch(`/employees/${id}`, data),
+
+  // PATCH /api/employees/:id/password
+  changePassword: (id, newPassword) => api.patch(`/employees/${id}/password`, { newPassword }),
+
+  // GET /api/employees/roles/list
+  getRoles: () => api.get('/employees/roles/list'),
+
+  // GET /api/employees/permissions/list
+  getPermissions: () => api.get('/employees/permissions/list'),
+
+  // GET /api/employees/roles/:roleId/permissions
+  getRolePermissions: (roleId) => api.get(`/employees/roles/${roleId}/permissions`),
+
+  // POST /api/employees/roles/:roleId/permissions
+  setRolePermissions: (roleId, permissionIds) => api.post(`/employees/roles/${roleId}/permissions`, { permissionIds }),
+};
+
+/**
+ * Services API (management endpoints)
+ */
+export const servicesApi = {
+  // GET /api/services/list
+  list: (params = {}) => api.get('/services/list', params),
+
+  // GET /api/services/:id
+  get: (id) => api.get(`/services/${id}`),
+
+  // POST /api/services
+  create: (data) => api.post('/services', data),
+
+  // PATCH /api/services/:id
+  update: (id, data) => api.patch(`/services/${id}`, data),
+
+  // PATCH /api/services/:id/deactivate
+  deactivate: (id) => api.patch(`/services/${id}/deactivate`),
+};
+
+/**
+ * Addons API (mounted under /services)
+ */
+export const addonsApi = {
+  // GET /api/services/addons/list
+  list: (params = {}) => api.get('/services/addons/list', params),
+
+  // GET /api/services/addons/:id
+  get: (id) => api.get(`/services/addons/${id}`),
+
+  // POST /api/services/addons
+  create: (data) => api.post('/services/addons', data),
+
+  // PATCH /api/services/addons/:id
+  update: (id, data) => api.patch(`/services/addons/${id}`, data),
+
+  // PATCH /api/services/addons/:id/deactivate
+  deactivate: (id) => api.patch(`/services/addons/${id}/deactivate`),
+};
+
+/**
+ * Settings API
+ */
+export const settingsApi = {
+  // GET /api/settings
+  get: () => api.get('/settings'),
+
+  // PATCH /api/settings
+  update: (data) => api.patch('/settings', data),
+
+  // GET /api/settings/hours/:day
+  getHours: (day) => api.get(`/settings/hours/${day}`),
+
+  // GET /api/settings/open/:day
+  isOpen: (day) => api.get(`/settings/open/${day}`),
+};
+
+/**
  * Health Check
  */
 export const healthApi = {

@@ -6,20 +6,22 @@
 
 // Price per kilogram for each service type
 const SERVICE_RATES = {
-  wash_only: { label: 'Wash Only', perKg: 30 },
-  wash_dry: { label: 'Wash & Dry', perKg: 45 },
-  wash_dry_fold: { label: 'Wash, Dry & Fold', perKg: 60 },
-  dry_clean: { label: 'Dry Clean', perKg: 120 },
-  ironing: { label: 'Ironing Only', perKg: 40 }
+  wash_only: { label: 'Wash Only', perKg: 50 },
+  wash_dry: { label: 'Wash & Dry', perKg: 70 },
+  wash_dry_fold: { label: 'Wash, Dry & Fold', perKg: 90 },
+  dry_clean: { label: 'Dry Clean', perKg: 150 },
+  ironing: { label: 'Ironing Only', perKg: 40 },
+  steam: { label: 'Steam Clean', perKg: 120 }
 };
 
 const MIN_KG = 3;            // minimum billable weight per load
 const RUSH_SURCHARGE = 0.25; // +25% for same-day rush
 
 const ADDONS = {
-  fabric_conditioner: 15,
-  stain_treatment: 25,
-  extra_detergent: 10
+  fabric_conditioner: 20,
+  special_detergent: 30,
+  rush: 25, // percentage
+  steam_add: 50
 };
 
 /**
@@ -46,12 +48,19 @@ function billableWeight(weightKg) {
 }
 
 /**
+ * Normalize service code to lowercase for lookup
+ */
+function normalizeServiceCode(code) {
+  return String(code).toLowerCase();
+}
+
+/**
  * Check if service type is valid
  * @param {string} serviceType - Service type key
  * @returns {boolean} True if valid
  */
 function isValidService(serviceType) {
-  return Object.prototype.hasOwnProperty.call(SERVICE_RATES, serviceType);
+  return Object.prototype.hasOwnProperty.call(SERVICE_RATES, normalizeServiceCode(serviceType));
 }
 
 /**
@@ -64,18 +73,24 @@ function isValidService(serviceType) {
  * @returns {Object} Price breakdown
  * @throws {Error} If service type or add-on is invalid
  */
+function normalizeAddonCode(code) {
+  return String(code).toLowerCase();
+}
+
 function computePrice({ weightKg, serviceType, rush = false, addons = [] }) {
+  const normalizedServiceType = normalizeServiceCode(serviceType);
   if (!isValidService(serviceType)) {
     throw new Error(`Unknown service type: ${serviceType}`);
   }
 
-  const rate = SERVICE_RATES[serviceType].perKg;
+  const rate = SERVICE_RATES[normalizedServiceType].perKg;
   const billKg = billableWeight(weightKg);
 
   const base = billKg * rate;                                  // multiplication
   const addonTotal = addons.reduce((sum, a) => {
-    if (!(a in ADDONS)) throw new Error(`Unknown add-on: ${a}`);
-    return sum + ADDONS[a];                                    // addition
+    const normalizedAddon = normalizeAddonCode(a);
+    if (!(normalizedAddon in ADDONS)) throw new Error(`Unknown add-on: ${a}`);
+    return sum + ADDONS[normalizedAddon];                                    // addition
   }, 0);
   const rushFee = rush ? base * RUSH_SURCHARGE : 0;            // percentage
   const total = base + addonTotal + rushFee;

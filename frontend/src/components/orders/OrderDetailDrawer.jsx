@@ -1,4 +1,5 @@
 import { useEffect, useState } from 'react';
+import { useAuth } from '../../hooks/useAuth';
 import { Check, CircleAlert, CreditCard, Phone, Printer, Receipt, RotateCcw, User } from 'lucide-react';
 import { ordersApi } from '../../services/api';
 import { Button, Drawer, StatusBadge } from '../ui';
@@ -21,6 +22,7 @@ import {
  * Supports both v1 and v2 order formats.
  */
 export function OrderDetailDrawer({ order, open, onClose, onChanged }) {
+  const { user } = useAuth();
   const [detail, setDetail] = useState(order);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState(null);
@@ -41,6 +43,7 @@ export function OrderDetailDrawer({ order, open, onClose, onChanged }) {
       rushFee: o.rushFee ?? o.rush_fee ?? 0,
       total: o.total ?? 0,
       paid: o.paid ?? false,
+      paidAmount: o.paidAmount ?? 0,
       rush: o.rush ?? false,
       weightKg: o.weightKg ?? 0,
       createdAt: o.createdAt ?? o.created_at,
@@ -100,10 +103,19 @@ export function OrderDetailDrawer({ order, open, onClose, onChanged }) {
   const advance = () => {
     const next = getNextStatus(detail.status);
     if (!next) return;
-    runAction(() => ordersApi.updateStatus(detail.id, next, /* changedBy - would need current user */ 1));
+    runAction(() => ordersApi.updateStatus(detail.id, next, user?.id ?? 1));
   };
 
-  const markPaid = () => runAction(() => ordersApi.markPaid(detail.id));
+  const markPaid = () => {
+    const normalized = normalizeOrder(detail);
+    const remaining = Math.max(0, (normalized.total || 0) - (normalized.paidAmount || 0));
+    if (remaining <= 0) return;
+    runAction(() => ordersApi.recordPayment(detail.id, {
+      amount: remaining,
+      method: 'cash',
+      receivedBy: user?.id ?? 1,
+    }));
+  };
 
   if (!detail) return null;
 

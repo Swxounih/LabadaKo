@@ -137,7 +137,7 @@ async function createOrder(orderData) {
     weightKg,
     serviceType: service.code,
     rush,
-    addons: activeAddons.map(a => ({ code: a.code, price: a.price, type: a.type })),
+    addons: activeAddons.map(a => a.code),
   });
 
   // Generate claim number
@@ -148,7 +148,7 @@ async function createOrder(orderData) {
 
   return transaction(async (conn) => {
     // Insert order with price snapshots
-    const orderId = await conn.execute(
+    const [result] = await conn.execute(
       `INSERT INTO orders (
         claim_no, customer_id, walkin_given_name, walkin_middle_name, walkin_surname, walkin_phone,
         service_id, user_id, weight_kg, rush,
@@ -174,6 +174,7 @@ async function createOrder(orderData) {
         createdAt,
       ]
     );
+    const orderId = result.insertId;
 
     // Insert order_addons with price snapshots
     for (const addon of activeAddons) {
@@ -438,11 +439,12 @@ async function recordPayment(paymentData) {
 
   return transaction(async (conn) => {
     // Insert payment
-    const paymentId = await conn.execute(
+    const [result] = await conn.execute(
       `INSERT INTO payments (order_id, amount, method, reference, received_by, notes)
        VALUES (?, ?, ?, ?, ?, ?)`,
       [orderId, amount, method, reference || null, receivedBy, notes || null]
     );
+    const paymentId = result.insertId;
 
     // Check if order should be marked paid
     const [paidRow] = await conn.query(

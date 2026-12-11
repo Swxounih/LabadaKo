@@ -8,15 +8,27 @@ import {
   PinOff,
   Search,
   Store,
+  Users,
+  Settings,
+  Package,
+  UserCog,
   X,
 } from 'lucide-react';
 import { cn } from '../../utils';
 import { Logo } from '../ui';
+import { useAuth } from '../../hooks/useAuth';
 
 const primaryNav = [
   { to: '/dashboard', label: 'Dashboard', icon: LayoutDashboard },
   { to: '/orders', label: 'Orders', icon: ClipboardList },
   { to: '/reports', label: 'Reports', icon: BarChart3 },
+  { to: '/customers', label: 'Customers', icon: Users },
+  { to: '/services', label: 'Services', icon: Package },
+];
+
+const ownerNav = [
+  { to: '/employees', label: 'Employees', icon: UserCog },
+  { to: '/settings', label: 'Settings', icon: Settings },
 ];
 
 const secondaryNav = [
@@ -100,6 +112,9 @@ function SecondaryLink({ item, expanded, onNavigate }) {
 }
 
 function SidebarContents({ expanded, pinned, onTogglePin, onNavigate, mobile = false }) {
+  const { user } = useAuth();
+  const isOwner = user?.roleName === 'OWNER';
+
   return (
     <>
       <div className={cn('flex h-16 shrink-0 items-center border-b border-white/[0.08] px-4', expanded ? 'justify-between' : 'justify-center')}>
@@ -120,6 +135,9 @@ function SidebarContents({ expanded, pinned, onTogglePin, onNavigate, mobile = f
 
       <nav className="flex-1 space-y-1 overflow-y-auto overflow-x-hidden px-3 py-4" aria-label="Main">
         {primaryNav.map((item) => (
+          <NavItem key={item.to} item={item} expanded={expanded} onNavigate={onNavigate} />
+        ))}
+        {isOwner && ownerNav.map((item) => (
           <NavItem key={item.to} item={item} expanded={expanded} onNavigate={onNavigate} />
         ))}
       </nav>

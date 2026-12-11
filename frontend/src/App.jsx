@@ -1,7 +1,7 @@
 import { BrowserRouter, Navigate, Outlet, Route, Routes } from 'react-router-dom';
 import { useAuth } from './hooks/useAuth';
 import { AppShell } from './components/layout';
-import { Dashboard, Landing, Login, Orders, Reports, Tracking } from './pages';
+import { Dashboard, Landing, Login, Orders, Reports, Tracking, Customers, Employees, Services, Settings } from './pages';
 import './index.css';
 
 /**
@@ -59,6 +59,10 @@ function App() {
           <Route path="/dashboard" element={<Dashboard />} />
           <Route path="/orders" element={<Orders />} />
           <Route path="/reports" element={<Reports />} />
+          <Route path="/customers" element={<Customers />} />
+          <Route path="/employees" element={<Employees />} />
+          <Route path="/services" element={<Services />} />
+          <Route path="/settings" element={<Settings />} />
         </Route>
 
         {/* 404 fallback */}
