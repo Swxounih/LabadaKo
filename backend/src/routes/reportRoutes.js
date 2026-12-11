@@ -14,4 +14,7 @@ router.get('/unclaimed', validateMinDays, reportController.unclaimed);
 // GET /api/reports/daily - Daily sales report
 router.get('/daily', validateReportDate, reportController.daily);
 
+// GET /api/reports/range - Sales report for a date range
+router.get('/range', reportController.range);
+
 module.exports = router;

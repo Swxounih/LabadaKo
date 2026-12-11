@@ -72,19 +72,10 @@ export function formatRelativeTime(date) {
   return formatShortDate(date);
 }
 
-/**
- * Get status label for display
- * @param {string} status - Status key
- * @returns {string} Human-readable label
- */
-export function getStatusLabel(status) {
-  const labels = {
-    received: 'Received',
-    washing: 'Washing',
-    ready: 'Ready for Pickup',
-    claimed: 'Claimed',
-  };
-  return labels[status] || status;
+export function formatWeight(kg) {
+  const weight = Number(kg);
+  if (!Number.isFinite(weight)) return '0 kg';
+  return `${Number.isInteger(weight) ? weight : weight.toFixed(1)} kg`;
 }
 
 /**
@@ -184,7 +175,7 @@ export default {
   formatDate,
   formatShortDate,
   formatRelativeTime,
-  getStatusLabel,
+  formatWeight,
   getServiceLabel,
   getAddonLabel,
   truncate,

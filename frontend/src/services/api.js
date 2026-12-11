@@ -58,7 +58,13 @@ async function request(endpoint, options = {}) {
  */
 export const api = {
   get: (endpoint, params) => {
-    const queryString = params ? `?${new URLSearchParams(params).toString()}` : '';
+    const query = new URLSearchParams();
+    Object.entries(params || {}).forEach(([key, value]) => {
+      if (value !== undefined && value !== null && value !== '') {
+        query.set(key, value);
+      }
+    });
+    const queryString = query.toString() ? `?${query}` : '';
     return request(`${endpoint}${queryString}`);
   },
 
@@ -125,6 +131,9 @@ export const reportsApi = {
 
   // GET /api/reports/daily
   daily: (params = {}) => api.get('/reports/daily', params),
+
+  // GET /api/reports/range
+  range: (params = {}) => api.get('/reports/range', params),
 };
 
 /**

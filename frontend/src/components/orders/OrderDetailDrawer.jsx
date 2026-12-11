@@ -1,0 +1,305 @@
+import { useEffect, useState } from 'react';
+import { Check, CircleAlert, CreditCard, Phone, Printer, Receipt, RotateCcw, User } from 'lucide-react';
+import { ordersApi } from '../../services/api';
+import { Button, Drawer, StatusBadge } from '../ui';
+import { ClaimStub, StubPrintPortal } from './ClaimStub';
+import {
+  STATUS,
+  STATUS_ORDER,
+  cn,
+  formatDate,
+  formatPeso,
+  formatTimeOfDay,
+  formatWeight,
+  getAddonLabel,
+  getNextStatus,
+  getServiceLabel,
+} from '../../utils';
+
+/**
+ * OrderDetailDrawer — one order, its history, and the next thing to do.
+ */
+export function OrderDetailDrawer({ order, open, onClose, onChanged }) {
+  const [detail, setDetail] = useState(order);
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState(null);
+
+  useEffect(() => {
+    if (!open || !order?.id) return;
+    let active = true;
+
+    ordersApi
+      .get(order.id)
+      .then((fresh) => {
+        if (active) setDetail(fresh);
+      })
+      .catch(() => {
+        // The list row is still usable if the history fetch fails.
+      });
+
+    return () => {
+      active = false;
+    };
+  }, [open, order?.id]);
+
+  useEffect(() => {
+    const clear = () => document.body.classList.remove('printing');
+    window.addEventListener('afterprint', clear);
+    return () => {
+      window.removeEventListener('afterprint', clear);
+      document.body.classList.remove('printing');
+    };
+  }, []);
+
+  const handlePrint = () => {
+    document.body.classList.add('printing');
+    window.print();
+  };
+
+  const runAction = async (action) => {
+    setBusy(true);
+    setError(null);
+    try {
+      await action();
+      const fresh = await ordersApi.get(detail.id);
+      setDetail(fresh);
+      onChanged?.();
+    } catch (err) {
+      setError(err.message);
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const advance = () => {
+    const next = getNextStatus(detail.status);
+    if (!next) return;
+    runAction(() => ordersApi.updateStatus(detail.id, next));
+  };
+
+  const markPaid = () => runAction(() => ordersApi.markPaid(detail.id));
+
+  if (!detail) return null;
+
+  const next = getNextStatus(detail.status);
+  const currentIndex = STATUS_ORDER.indexOf(detail.status);
+  const historyByStatus = new Map((detail.history || []).map((entry) => [entry.status, entry]));
+
+  return (
+    <>
+      <Drawer
+        open={open}
+        onClose={onClose}
+        title={detail.claimNo}
+        description={`${detail.customerName} · received ${formatDate(detail.createdAt, {
+          hour: undefined,
+          minute: undefined,
+        })}`}
+        footer={
+          <div className="space-y-2.5">
+            {error && (
+              <p className="text-[12.5px] text-danger" role="alert">
+                {error}
+              </p>
+            )}
+            <div className="flex flex-wrap items-center gap-2">
+              {next && (
+                <Button onClick={advance} loading={busy} className="flex-1">
+                  <Check className="h-4 w-4" aria-hidden="true" />
+                  {STATUS[detail.status].action}
+                </Button>
+              )}
+              {!detail.paid && (
+                <Button variant="secondary" onClick={markPaid} disabled={busy}>
+                  <CreditCard className="h-4 w-4" aria-hidden="true" />
+                  Mark paid
+                </Button>
+              )}
+              <Button variant="outline" onClick={handlePrint}>
+                <Printer className="h-4 w-4" aria-hidden="true" />
+                Print stub
+              </Button>
+            </div>
+          </div>
+        }
+      >
+        <div className="space-y-6">
+          <div className="flex flex-wrap items-center justify-between gap-3">
+            <StatusBadge status={detail.status} className="px-3 py-1.5 text-[12.5px]" />
+            <div className="flex items-center gap-2">
+              {detail.rush && (
+                <span className="rounded-full bg-ticket-soft px-2 py-0.5 text-[11px] font-semibold text-ticket">
+                  Rush
+                </span>
+              )}
+              <span
+                className={cn(
+                  'text-[12.5px] font-medium',
+                  detail.paid ? 'text-ready' : 'text-ticket'
+                )}
+              >
+                {detail.paid ? 'Paid' : 'Unpaid'}
+              </span>
+            </div>
+          </div>
+
+          <section aria-labelledby="progress-heading">
+            <h3 id="progress-heading" className="mb-3 text-[12px] font-semibold uppercase tracking-[0.12em] text-muted">
+              Progress
+            </h3>
+            <ol className="space-y-0">
+              {STATUS_ORDER.map((key, index) => {
+                const done = index < currentIndex || detail.status === 'claimed';
+                const current = index === currentIndex && detail.status !== 'claimed';
+                const entry = historyByStatus.get(key);
+                const isLast = index === STATUS_ORDER.length - 1;
+
+                return (
+                  <li key={key} className="flex gap-3">
+                    <div className="flex flex-col items-center">
+                      <span
+                        className={cn(
+                          'flex h-6 w-6 shrink-0 items-center justify-center rounded-full border text-[10px] font-semibold',
+                          done
+                            ? 'border-ready bg-ready text-white'
+                            : current
+                              ? 'border-brand bg-brand-soft text-brand'
+                              : 'border-line bg-cloth text-muted'
+                        )}
+                        aria-hidden="true"
+                      >
+                        {done ? <Check className="h-3.5 w-3.5" /> : index + 1}
+                      </span>
+                      {!isLast && <span className={cn('w-px flex-1', done ? 'bg-ready/40' : 'bg-line')} />}
+                    </div>
+                    <div className={cn('pb-4', isLast && 'pb-0')}>
+                      <p
+                        className={cn(
+                          'text-[13.5px]',
+                          current ? 'font-semibold text-ink' : done ? 'text-ink' : 'text-muted'
+                        )}
+                      >
+                        {STATUS[key].label}
+                      </p>
+                      <p className="text-[11.5px] text-muted">
+                        {entry?.changedAt
+                          ? `${formatDate(entry.changedAt, {
+                              hour: undefined,
+                              minute: undefined,
+                            })} · ${formatTimeOfDay(entry.changedAt)}`
+                          : current
+                            ? STATUS[key].blurb
+                            : 'Not yet'}
+                      </p>
+                    </div>
+                  </li>
+                );
+              })}
+            </ol>
+          </section>
+
+          <section aria-labelledby="details-heading">
+            <h3 id="details-heading" className="mb-3 text-[12px] font-semibold uppercase tracking-[0.12em] text-muted">
+              Order details
+            </h3>
+            <dl className="divide-y divide-line rounded-panel border border-line bg-cloth text-[13px]">
+              <div className="flex items-center justify-between gap-4 px-4 py-2.5">
+                <dt className="flex items-center gap-2 text-muted">
+                  <User className="h-3.5 w-3.5" aria-hidden="true" /> Customer
+                </dt>
+                <dd className="text-right font-medium text-ink">{detail.customerName}</dd>
+              </div>
+              <div className="flex items-center justify-between gap-4 px-4 py-2.5">
+                <dt className="flex items-center gap-2 text-muted">
+                  <Phone className="h-3.5 w-3.5" aria-hidden="true" /> Phone
+                </dt>
+                <dd className="text-right text-ink">{detail.phone || '—'}</dd>
+              </div>
+              <div className="flex items-center justify-between gap-4 px-4 py-2.5">
+                <dt className="flex items-center gap-2 text-muted">
+                  <Receipt className="h-3.5 w-3.5" aria-hidden="true" /> Service
+                </dt>
+                <dd className="text-right text-ink">
+                  {getServiceLabel(detail.serviceType)}
+                  {detail.rush && <span className="ml-1.5 text-ticket">· Rush</span>}
+                </dd>
+              </div>
+              <div className="flex items-center justify-between gap-4 px-4 py-2.5">
+                <dt className="text-muted">Weight</dt>
+                <dd className="text-right text-ink">{formatWeight(detail.weightKg)}</dd>
+              </div>
+              {detail.addons?.length > 0 && (
+                <div className="flex items-start justify-between gap-4 px-4 py-2.5">
+                  <dt className="text-muted">Add-ons</dt>
+                  <dd className="text-right text-ink">{detail.addons.map(getAddonLabel).join(', ')}</dd>
+                </div>
+              )}
+              <div className="flex items-center justify-between gap-4 px-4 py-2.5">
+                <dt className="text-muted">Base</dt>
+                <dd className="tnum text-right text-ink">{formatPeso(detail.base)}</dd>
+              </div>
+              <div className="flex items-center justify-between gap-4 px-4 py-2.5">
+                <dt className="text-muted">Add-ons</dt>
+                <dd className="tnum text-right text-ink">{formatPeso(detail.addonTotal)}</dd>
+              </div>
+              <div className="flex items-center justify-between gap-4 px-4 py-2.5">
+                <dt className="text-muted">Rush fee</dt>
+                <dd className="tnum text-right text-ink">{formatPeso(detail.rushFee)}</dd>
+              </div>
+              <div className="flex items-center justify-between gap-4 bg-cloth-2/60 px-4 py-3">
+                <dt className="text-[12px] font-semibold uppercase tracking-[0.1em] text-muted">Total</dt>
+                <dd className="tnum text-right font-display text-[19px] text-ink">{formatPeso(detail.total)}</dd>
+              </div>
+            </dl>
+          </section>
+
+          {detail.notes && (
+            <section aria-labelledby="notes-heading">
+              <h3 id="notes-heading" className="mb-2 text-[12px] font-semibold uppercase tracking-[0.12em] text-muted">
+                Notes
+              </h3>
+              <p className="rounded-panel border border-line bg-cloth-2/50 px-4 py-3 text-[13px] leading-relaxed text-ink-2">
+                {detail.notes}
+              </p>
+            </section>
+          )}
+
+          <section aria-labelledby="stub-heading">
+            <div className="mb-2 flex items-center justify-between gap-3">
+              <h3 id="stub-heading" className="text-[12px] font-semibold uppercase tracking-[0.12em] text-muted">
+                Customer stub
+              </h3>
+              <button
+                type="button"
+                onClick={handlePrint}
+                className="inline-flex items-center gap-1 text-[12px] font-medium text-brand hover:underline"
+              >
+                <Printer className="h-3 w-3" aria-hidden="true" />
+                Print
+              </button>
+            </div>
+            <ClaimStub order={detail} />
+          </section>
+
+          <p className="flex items-start gap-2 rounded-panel bg-brand-soft/60 px-3.5 py-3 text-[12px] leading-snug text-brand">
+            <CircleAlert className="mt-0.5 h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+            <span>
+              Customers can check this order at <span className="font-mono">/track</span> with the claim number.
+            </span>
+          </p>
+
+          {detail.status !== 'received' && (
+            <p className="flex items-center gap-1.5 text-[11.5px] text-muted">
+              <RotateCcw className="h-3 w-3" aria-hidden="true" />
+              Status changes are recorded in the order history.
+            </p>
+          )}
+        </div>
+      </Drawer>
+
+      <StubPrintPortal order={open ? detail : null} />
+    </>
+  );
+}
+
+export default OrderDetailDrawer;

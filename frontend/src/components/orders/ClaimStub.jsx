@@ -1,0 +1,92 @@
+import { createPortal } from 'react-dom';
+import { LogoMark } from '../ui';
+import {
+  formatDate,
+  formatPeso,
+  formatWeight,
+  getAddonLabel,
+  getServiceLabel,
+} from '../../utils';
+
+/**
+ * ClaimStub — the physical ticket, on screen and on paper.
+ */
+export function ClaimStub({ order, className = '' }) {
+  if (!order) return null;
+
+  return (
+    <article className={`stub-sheet rounded-stub border border-line bg-cloth p-5 ${className}`}>
+      <div className="flex items-start justify-between gap-4">
+        <div className="flex items-center gap-2">
+          <LogoMark className="h-7 w-7" />
+          <span className="font-display text-[16px] font-semibold text-ink">LabadaKo</span>
+        </div>
+        <span className="text-[11px] text-muted">Claim stub</span>
+      </div>
+
+      <p className="mt-4 font-mono text-[23px] font-medium tracking-wide text-ink">{order.claimNo}</p>
+
+      <dl className="mt-4 space-y-1.5 text-[12.5px]">
+        <div className="flex justify-between gap-4">
+          <dt className="text-muted">Customer</dt>
+          <dd className="text-right font-medium text-ink">{order.customerName}</dd>
+        </div>
+        <div className="flex justify-between gap-4">
+          <dt className="text-muted">Service</dt>
+          <dd className="text-right text-ink">
+            {getServiceLabel(order.serviceType)}
+            {order.rush ? <span className="ml-1.5 font-medium text-ticket">· Rush</span> : null}
+          </dd>
+        </div>
+        <div className="flex justify-between gap-4">
+          <dt className="text-muted">Weight</dt>
+          <dd className="text-right text-ink">{formatWeight(order.weightKg)}</dd>
+        </div>
+        {order.addons?.length > 0 && (
+          <div className="flex justify-between gap-4">
+            <dt className="text-muted">Add-ons</dt>
+            <dd className="text-right text-ink">{order.addons.map(getAddonLabel).join(', ')}</dd>
+          </div>
+        )}
+        <div className="flex justify-between gap-4">
+          <dt className="text-muted">Received</dt>
+          <dd className="text-right text-ink">{formatDate(order.createdAt, { hour: undefined, minute: undefined })}</dd>
+        </div>
+      </dl>
+
+      <div className="ticket-tear my-4" />
+
+      <div className="flex items-end justify-between gap-4">
+        <div>
+          <p className="text-[11.5px] text-muted">Total</p>
+          <p className="tnum font-display text-[22px] leading-tight text-ink">{formatPeso(order.total)}</p>
+        </div>
+        <span className={`text-[11.5px] font-medium ${order.paid ? 'text-ready' : 'text-ticket'}`}>
+          {order.paid ? 'Paid' : 'Pay on pickup'}
+        </span>
+      </div>
+
+      <p className="mt-4 text-[10.5px] leading-snug text-muted">
+        Keep this ticket. Track your order anytime at /track with the number above.
+      </p>
+    </article>
+  );
+}
+
+/**
+ * StubPrintPortal — only visible on paper, via body.printing.
+ */
+export function StubPrintPortal({ order }) {
+  if (!order) return null;
+
+  return createPortal(
+    <div id="print-root">
+      <div className="stub-sheet" style={{ width: '136mm' }}>
+        <ClaimStub order={order} />
+      </div>
+    </div>,
+    document.body
+  );
+}
+
+export default ClaimStub;

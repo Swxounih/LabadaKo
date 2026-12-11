@@ -1,8 +1,8 @@
 import { forwardRef } from 'react';
+import { cn } from '../../utils';
 
 /**
- * Card Component
- * Container with header, content, and footer sections
+ * Card — the quiet panel everything sits on.
  */
 const Card = forwardRef(({
   children,
@@ -10,6 +10,7 @@ const Card = forwardRef(({
   header,
   footer,
   padding = 'md',
+  elevated = false,
   ...props
 }, ref) => {
   const paddingStyles = {
@@ -22,30 +23,25 @@ const Card = forwardRef(({
   return (
     <div
       ref={ref}
-      className={`
-        bg-white dark:bg-slate-800
-        rounded-xl border border-slate-200 dark:border-slate-700
-        shadow-sm
-        ${paddingStyles[padding]}
-        ${className}
-      `}
+      className={cn(
+        'rounded-panel border border-line bg-cloth',
+        elevated ? 'shadow-panel' : '',
+        paddingStyles[padding],
+        className
+      )}
       {...props}
     >
       {header && (
-        <div className="mb-4 pb-4 border-b border-slate-200 dark:border-slate-700">
+        <div className={cn('mb-4 flex flex-wrap items-start justify-between gap-3', padding !== 'none' && '')}>
           {typeof header === 'string' ? (
-            <h3 className="text-lg font-semibold text-slate-900 dark:text-slate-100">{header}</h3>
+            <h2 className="font-display text-[19px] font-semibold text-ink">{header}</h2>
           ) : (
             header
           )}
         </div>
       )}
-      <div>{children}</div>
-      {footer && (
-        <div className="mt-4 pt-4 border-t border-slate-200 dark:border-slate-700">
-          {footer}
-        </div>
-      )}
+      {children}
+      {footer && <div className="mt-4 border-t border-line pt-4">{footer}</div>}
     </div>
   );
 });

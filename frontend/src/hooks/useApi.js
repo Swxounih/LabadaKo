@@ -70,7 +70,11 @@ export function useApi(apiFn, options = {}) {
   // Execute on mount and when deps change
   useEffect(() => {
     if (immediate) {
-      execute();
+      // Defer to avoid synchronous setState in effect (lint: react-hooks/set-state-in-effect)
+      const timeoutId = setTimeout(() => {
+        execute();
+      }, 0);
+      return () => clearTimeout(timeoutId);
     }
   }, [immediate, execute, ...deps]);
 

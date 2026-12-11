@@ -1,527 +1,375 @@
-import { useState, useEffect, useCallback, useMemo } from 'react';
-import { useNavigate } from 'react-router-dom';
+import { useCallback, useState } from 'react';
+import { Link } from 'react-router-dom';
 import {
-  Plus, Search, Filter, Truck, Package, CheckCircle,
-  AlertCircle, Clock, CreditCard, Printer, X, ChevronRight
+  ArrowRight,
+  ArrowUpRight,
+  CalendarDays,
+  CircleAlert,
+  ClipboardList,
+  TrendingDown,
+  TrendingUp,
 } from 'lucide-react';
-import { api, ordersApi, catalogApi } from '../services/api';
-import { useApi, useMutation, useDebounce } from '../hooks';
+import { ordersApi } from '../services/api';
+import { useApi } from '../hooks';
+import { PageHeader, Skeleton } from '../components/ui';
 import {
-  Button, Input, Select, Badge, Card, Table, Modal, KPICard, StatusBadge
-} from '../components/ui';
-import { formatPeso, formatDate, getServiceLabel, getStatusLabel, getAddonLabel, cn } from '../utils';
+  STATUS,
+  STATUS_BAR,
+  STATUS_DOT,
+  STATUS_ORDER,
+  cn,
+  formatDayHeading,
+  formatDayNumber,
+  formatPeso,
+  formatRelativeTime,
+  formatWeight,
+  getServiceLabel,
+  greetingFor,
+  shopDate,
+} from '../utils';
 
-/**
- * Dashboard Page - Staff Orders Management
- */
-export function Dashboard() {
-  const navigate = useNavigate();
-
-  // State
-  const [searchQuery, setSearchQuery] = useState('');
-  const [statusFilter, setStatusFilter] = useState('');
-  const [showModal, setShowModal] = useState(false);
-  const [modalOrder, setModalOrder] = useState(null);
-  const [formData, setFormData] = useState({
-    customerName: '',
-    phone: '',
-    serviceType: 'wash_dry_fold',
-    weightKg: '',
-    rush: false,
-    addons: [],
-    paid: false,
-    notes: '',
-  });
-  const [formErrors, setFormErrors] = useState({});
-  const [quote, setQuote] = useState(null);
-  const [services, setServices] = useState({});
-  const [addons, setAddons] = useState({});
-  const [pricingRules, setPricingRules] = useState({});
-
-  // Debounced search
-  const debouncedSearch = useDebounce(searchQuery, 300);
-
-  // Stable fetch functions for useApi
-  const fetchOrders = useCallback(
-    () => ordersApi.list({ q: debouncedSearch, status: statusFilter }),
-    [debouncedSearch, statusFilter]
+function Trend({ current, previous, label = 'vs yesterday' }) {
+  if (previous === undefined || previous === null) return null;
+  const diff = current - previous;
+  if (diff === 0) {
+    return <span className="text-[11.5px] text-muted">Same as {label}</span>;
+  }
+  const up = diff > 0;
+  return (
+    <span className={cn('inline-flex items-center gap-1 text-[11.5px]', up ? 'text-ready' : 'text-danger')}>
+      {up ? <TrendingUp className="h-3 w-3" aria-hidden="true" /> : <TrendingDown className="h-3 w-3" aria-hidden="true" />}
+      {up ? '+' : ''}
+      {diff} {label}
+    </span>
   );
-  const fetchStats = useCallback(
-    () => ordersApi.getStats(),
-    []
-  );
+}
 
-  // Fetch services on mount
-  useEffect(() => {
-    catalogApi.getServices().then(data => {
-      setServices(data.services || {});
-      setAddons(data.addons || {});
-      setPricingRules({
-        minKg: data.minKg,
-        rushSurcharge: data.rushSurcharge,
-      });
-    }).catch(console.error);
-  }, []);
-
-  // Fetch orders
-  const { data: ordersResponse, loading: ordersLoading, refetch: refetchOrders } = useApi(
-    fetchOrders,
-    { immediate: true, deps: [debouncedSearch, statusFilter] }
-  );
-
-  // Fetch stats
-  const { data: stats, refetch: refetchStats } = useApi(
-    fetchStats,
-    { immediate: true }
-  );
-
-  // Create order mutation
-  const { mutate: createOrder, loading: creating } = useMutation(
-    ordersApi.create,
-    {
-      onSuccess: (newOrder) => {
-        setShowModal(false);
-        setFormData({
-          customerName: '',
-          phone: '',
-          serviceType: 'wash_dry_fold',
-          weightKg: '',
-          rush: false,
-          addons: [],
-          paid: false,
-          notes: '',
-        });
-        setFormErrors({});
-        setQuote(null);
-        refetchOrders();
-        refetchStats();
-        setModalOrder(newOrder);
-        setShowModal(true);
-      },
-    }
-  );
-
-  // Update quote when form changes
-  useEffect(() => {
-    if (formData.weightKg && formData.serviceType) {
-      catalogApi.getQuote({
-        weightKg: Number(formData.weightKg),
-        serviceType: formData.serviceType,
-        rush: formData.rush,
-        addons: formData.addons,
-      }).then(setQuote).catch(() => setQuote(null));
-    } else {
-      setQuote(null);
-    }
-  }, [formData.weightKg, formData.serviceType, formData.rush, formData.addons.join(',')]);
-
-  // Handle form input
-  const handleInputChange = (e) => {
-    const { name, value, type, checked } = e.target;
-    setFormData(prev => ({
-      ...prev,
-      [name]: type === 'checkbox' ? checked : value,
-    }));
-    // Clear error on change
-    if (formErrors[name]) {
-      setFormErrors(prev => ({ ...prev, [name]: null }));
-    }
-  };
-
-  // Handle addon checkbox
-  const handleAddonChange = (addonKey, checked) => {
-    setFormData(prev => ({
-      ...prev,
-      addons: checked
-        ? [...prev.addons, addonKey]
-        : prev.addons.filter(a => a !== addonKey),
-    }));
-  };
-
-  // Validate form
-  const validateForm = () => {
-    const errors = {};
-    if (!formData.customerName.trim()) {
-      errors.customerName = 'Customer name is required';
-    }
-    if (!formData.serviceType) {
-      errors.serviceType = 'Service type is required';
-    }
-    if (!formData.weightKg || Number(formData.weightKg) <= 0) {
-      errors.weightKg = 'Weight must be a positive number';
-    }
-    setFormErrors(errors);
-    return Object.keys(errors).length === 0;
-  };
-
-  // Handle form submit
-  const handleSubmit = (e) => {
-    e.preventDefault();
-    if (validateForm()) {
-      createOrder({
-        customerName: formData.customerName.trim(),
-        phone: formData.phone,
-        serviceType: formData.serviceType,
-        weightKg: Number(formData.weightKg),
-        rush: formData.rush,
-        addons: formData.addons,
-        paid: formData.paid,
-        notes: formData.notes,
-      });
-    }
-  };
-
-  // Advance status
-  const handleAdvance = async (order) => {
-    const nextStatus = getNextStatus(order.status);
-    if (!nextStatus) return;
-
-    try {
-      await ordersApi.updateStatus(order.id, nextStatus);
-      refetchOrders();
-      refetchStats();
-    } catch (error) {
-      alert(error.message);
-    }
-  };
-
-  // Mark paid
-  const handlePay = async (order) => {
-    try {
-      await ordersApi.markPaid(order.id);
-      refetchOrders();
-      refetchStats();
-    } catch (error) {
-      alert(error.message);
-    }
-  };
-
-  // Print claim stub
-  const handlePrint = () => {
-    window.print();
-  };
-
-  // Table columns
-  const columns = [
-    { key: 'claimNo', header: 'Claim #', className: 'font-mono text-xs' },
-    {
-      key: 'customerName',
-      header: 'Customer',
-      render: (_, row) => (
-        <div>
-          <div className="font-medium">{row.customerName}</div>
-          {row.phone && <div className="text-xs text-slate-500 dark:text-slate-400">{row.phone}</div>}
-        </div>
-      ),
-    },
-    {
-      key: 'serviceType',
-      header: 'Service',
-      render: (_, row) => (
-        <div>
-          <span>{getServiceLabel(row.serviceType)}</span>
-          {row.rush && <Badge variant="danger" className="ml-2">RUSH</Badge>}
-        </div>
-      ),
-    },
-    { key: 'weightKg', header: 'Kg', align: 'right', className: 'tabular-nums' },
-    { key: 'total', header: 'Total', align: 'right', render: (v) => formatPeso(v) },
-    {
-      key: 'paid',
-      header: 'Paid',
-      render: (v, row) => v ? (
-        <Badge variant="success">Paid</Badge>
-      ) : (
-        <Button variant="ghost" size="sm" onClick={() => handlePay(row)}>Mark Paid</Button>
-      ),
-    },
-    {
-      key: 'status',
-      header: 'Status',
-      render: (_, row) => <StatusBadge status={row.status} />,
-    },
-    {
-      key: 'actions',
-      header: '',
-      render: (_, row) => {
-        const next = getNextStatus(row.status);
-        if (!next) return null;
-        return (
-          <Button
-            variant="primary"
-            size="sm"
-            onClick={() => handleAdvance(row)}
-            className="whitespace-nowrap"
-          >
-            <ChevronRight className="w-3 h-3" />
-            {getStatusLabel(next)}
-          </Button>
-        );
-      },
-    },
-  ];
+function WeekBars({ week }) {
+  const max = Math.max(...week.map((day) => day.revenue), 1);
 
   return (
-    <div className="space-y-6">
-      {/* Stats Cards */}
-      <div className="grid grid-cols-2 md:grid-cols-4 gap-4">
-        <KPICard label="Total Orders" value={stats?.totalOrders || 0} icon={<Package className="w-6 h-6" />} />
-        <KPICard label="Pending" value={stats?.pendingOrders || 0} icon={<Clock className="w-6 h-6" />} />
-        <KPICard label="Completed" value={stats?.completedOrders || 0} icon={<CheckCircle className="w-6 h-6" />} />
-        <KPICard label="Revenue" value={formatPeso(stats?.totalRevenue || 0)} icon={<CreditCard className="w-6 h-6" />} />
-      </div>
-
-      {/* Main Content Grid */}
-      <div className="grid lg:grid-cols-3 gap-6">
-        {/* New Order Form */}
-        <div className="lg:col-span-1">
-          <Card header="New Order">
-            <form onSubmit={handleSubmit} className="space-y-4">
-              <Input
-                label="Customer Name"
-                name="customerName"
-                value={formData.customerName}
-                onChange={handleInputChange}
-                error={formErrors.customerName}
-                required
-                placeholder="Juan Dela Cruz"
-              />
-              <Input
-                label="Phone"
-                name="phone"
-                type="tel"
-                value={formData.phone}
-                onChange={handleInputChange}
-                placeholder="09xxxxxxxxx"
-              />
-              <div className="grid grid-cols-2 gap-3">
-                <Select
-                  label="Service"
-                  name="serviceType"
-                  value={formData.serviceType}
-                  onChange={handleInputChange}
-                  error={formErrors.serviceType}
-                  required
-                  options={Object.entries(services).map(([k, v]) => ({
-                    value: k,
-                    label: `${v.label} – ${formatPeso(v.perKg)}/kg`,
-                  }))}
-                />
-                <Input
-                  label="Weight (kg)"
-                  name="weightKg"
-                  type="number"
-                  step="0.1"
-                  min={0.1}
-                  value={formData.weightKg}
-                  onChange={handleInputChange}
-                  error={formErrors.weightKg}
-                  required
-                  placeholder="3.0"
-                />
-              </div>
-
-              <div>
-                <label className="block text-sm font-medium text-slate-700 dark:text-slate-300 mb-1">
-                  Add-ons
-                </label>
-                <div className="space-y-1 text-sm">
-                  {Object.entries(addons).map(([key, price]) => (
-                    <label key={key} className="flex items-center gap-2 cursor-pointer">
-                      <input
-                        type="checkbox"
-                        checked={formData.addons.includes(key)}
-                        onChange={(e) => handleAddonChange(key, e.target.checked)}
-                        className="w-4 h-4 text-sky-600 border-slate-300 rounded focus:ring-sky-500"
-                      />
-                      <span>{getAddonLabel(key)}</span>
-                      <span className="text-sky-600 font-medium ml-auto">+{formatPeso(price)}</span>
-                    </label>
-                  ))}
-                </div>
-              </div>
-
-              <div className="flex items-center gap-3">
-                <label className="flex items-center gap-2 text-sm cursor-pointer">
-                  <input
-                    type="checkbox"
-                    name="rush"
-                    checked={formData.rush}
-                    onChange={handleInputChange}
-                    className="w-4 h-4 text-sky-600 border-slate-300 rounded focus:ring-sky-500"
-                  />
-                  Rush / Same-day (+{pricingRules.rushSurcharge ? (pricingRules.rushSurcharge * 100) : 25}%)
-                </label>
-              </div>
-              <div className="flex items-center gap-3">
-                <label className="flex items-center gap-2 text-sm cursor-pointer">
-                  <input
-                    type="checkbox"
-                    name="paid"
-                    checked={formData.paid}
-                    onChange={handleInputChange}
-                    className="w-4 h-4 text-sky-600 border-slate-300 rounded focus:ring-sky-500"
-                  />
-                  Paid upfront
-                </label>
-              </div>
-
-              <Input
-                label="Notes"
-                name="notes"
-                value={formData.notes}
-                onChange={handleInputChange}
-                placeholder="Special instructions..."
-                as="textarea"
-                rows={2}
-              />
-
-              {/* Quote Display */}
-              <div className="bg-sky-50 dark:bg-sky-900/20 rounded-lg p-3 text-sm space-y-1">
-                {quote ? (
-                  <>
-                    <div className="flex justify-between">
-                      <span>{quote.billableKg} kg × {formatPeso(quote.ratePerKg)}</span>
-                      <span>{formatPeso(quote.base)}</span>
-                    </div>
-                    <div className="flex justify-between">
-                      <span>Add-ons</span>
-                      <span>{formatPeso(quote.addonTotal)}</span>
-                    </div>
-                    <div className="flex justify-between">
-                      <span>Rush fee</span>
-                      <span>{formatPeso(quote.rushFee)}</span>
-                    </div>
-                    <div className="flex justify-between font-bold border-t border-sky-200 dark:border-sky-800 pt-1">
-                      <span>Total</span>
-                      <span>{formatPeso(quote.total)}</span>
-                    </div>
-                  </>
-                ) : (
-                  <span className="text-slate-500 dark:text-slate-400">Enter weight to see price</span>
+    <div className="flex h-36 items-end gap-2" role="img" aria-label="Revenue for the last seven days">
+      {week.map((day) => {
+        const height = Math.max((day.revenue / max) * 100, day.revenue > 0 ? 6 : 2);
+        return (
+          <div key={day.date} className="flex min-w-0 flex-1 flex-col items-center gap-1.5">
+            <span className="tnum text-[10.5px] text-muted">
+              {day.revenue > 0 ? Math.round(day.revenue) : '—'}
+            </span>
+            <div className="flex h-24 w-full items-end">
+              <div
+                className={cn(
+                  'w-full rounded-t-[3px] transition-colors',
+                  day.date === shopDate() ? 'bg-brand' : 'bg-brand/25 hover:bg-brand/40'
                 )}
-              </div>
-
-              {formErrors.general && (
-                <p className="text-red-600 text-sm" role="alert">{formErrors.general}</p>
-              )}
-
-              <Button type="submit" fullWidth loading={creating}>
-                <Plus className="w-4 h-4" />
-                Save & Print Claim Stub
-              </Button>
-            </form>
-          </Card>
-        </div>
-
-        {/* Orders List */}
-        <div className="lg:col-span-2">
-          <Card>
-            <div className="flex flex-wrap items-center gap-3 mb-4">
-              <h3 className="text-lg font-bold mr-auto">Orders</h3>
-              <Input
-                placeholder="Search claim #, name, phone"
-                value={searchQuery}
-                onChange={(e) => setSearchQuery(e.target.value)}
-                className="w-64"
-                icon={<Search className="w-4 h-4" />}
-              />
-              <Select
-                value={statusFilter}
-                onChange={(e) => setStatusFilter(e.target.value)}
-                options={[
-                  { value: '', label: 'All Statuses' },
-                  { value: 'received', label: 'Received' },
-                  { value: 'washing', label: 'Washing' },
-                  { value: 'ready', label: 'Ready' },
-                  { value: 'claimed', label: 'Claimed' },
-                ]}
-                className="w-40"
+                style={{ height: `${height}%` }}
+                title={`${formatDayHeading(day.date)}: ${formatPeso(day.revenue)}`}
               />
             </div>
-
-            <Table
-              columns={columns}
-              data={ordersResponse?.orders || []}
-              keyField="id"
-              emptyMessage="No orders yet. Create your first order!"
-            />
-
-            {/* Pagination */}
-            {ordersResponse?.pagination && ordersResponse.pagination.totalPages > 1 && (
-              <div className="mt-4 flex items-center justify-between">
-                <p className="text-sm text-slate-500">
-                  Page {ordersResponse.pagination.page} of {ordersResponse.pagination.totalPages}
-                </p>
-                <div className="flex gap-2">
-                  <Button
-                    variant="outline"
-                    size="sm"
-                    disabled={ordersResponse.pagination.page === 1}
-                    onClick={() => {}}
-                  >
-                    Previous
-                  </Button>
-                  <Button
-                    variant="outline"
-                    size="sm"
-                    disabled={ordersResponse.pagination.page === ordersResponse.pagination.totalPages}
-                    onClick={() => {}}
-                  >
-                    Next
-                  </Button>
-                </div>
-              </div>
-            )}
-          </Card>
-        </div>
-      </div>
-
-      {/* Claim Stub Modal */}
-      <Modal
-        isOpen={showModal}
-        onClose={() => { setShowModal(false); setModalOrder(null); }}
-        title="Claim Stub"
-        size="sm"
-      >
-        {modalOrder && (
-          <div className="text-center border-2 border-dashed border-slate-300 dark:border-slate-600 rounded-xl p-6">
-            <div className="font-bold text-lg">🧺 LabadaKo</div>
-            <div className="text-xs text-slate-500 mb-3">CLAIM STUB – Keep this</div>
-            <div className="font-mono text-2xl font-bold tracking-wider mb-3">{modalOrder.claimNo}</div>
-            <div className="text-sm text-left space-y-1">
-              <div>Customer: <b>{modalOrder.customerName}</b></div>
-              <div>Service: {getServiceLabel(modalOrder.serviceType)}{modalOrder.rush ? ' (RUSH)' : ''}</div>
-              <div>Weight: {modalOrder.weightKg} kg</div>
-              <div>Total: <b>{formatPeso(modalOrder.total)}</b> {modalOrder.paid ? '(PAID)' : '(Pay on pickup)'}</div>
-              <div>Date: {formatDate(modalOrder.createdAt)}</div>
-            </div>
-            <div className="text-xs text-slate-500 mt-3">
-              Track at: <b>{window.location.origin}/track</b>
-            </div>
-            <div className="flex gap-2 mt-4">
-              <Button onClick={handlePrint} fullWidth>
-                <Printer className="w-4 h-4" />
-                Print
-              </Button>
-              <Button variant="secondary" onClick={() => setShowModal(false)} fullWidth>
-                Close
-              </Button>
-            </div>
+            <span className="text-[10.5px] text-muted">
+              {formatDayNumber(day.date)}
+            </span>
           </div>
-        )}
-      </Modal>
+        );
+      })}
     </div>
   );
 }
 
 /**
- * Get next status in workflow
+ * Dashboard — a calm read of what the shop looks like right now.
  */
-function getNextStatus(current) {
-  const workflow = ['received', 'washing', 'ready', 'claimed'];
-  const idx = workflow.indexOf(current);
-  return idx >= 0 && idx < workflow.length - 1 ? workflow[idx + 1] : null;
+export function Dashboard() {
+  const [refreshKey, setRefreshKey] = useState(0);
+
+  const fetchStats = useCallback(() => ordersApi.getStats(), []);
+  const fetchLatest = useCallback(() => ordersApi.list({ limit: 5, sort: 'newest' }), []);
+
+  const { data: stats, loading } = useApi(fetchStats, { immediate: true, deps: [refreshKey] });
+  const { data: latest } = useApi(fetchLatest, {
+    immediate: true,
+    deps: [refreshKey],
+  });
+
+  const refresh = () => {
+    setRefreshKey((key) => key + 1);
+  };
+
+  const today = shopDate();
+  const statusCounts = stats?.byStatus || {};
+  const inShop = stats?.inShop ?? 0;
+  const unpaidOrders = stats?.unpaidCount ?? 0;
+  const readyOver24h = stats?.readyOver24h ?? 0;
+  const rushOpen = stats?.rushOpen ?? 0;
+  const attentionCount = readyOver24h + rushOpen + unpaidOrders;
+
+  return (
+    <div className="space-y-6 animate-rise">
+      <PageHeader
+        eyebrow={formatDayHeading(today)}
+        title={`${greetingFor()}, how is the shop?`}
+        description="A quick read of today's counter, the baskets in the back, and what needs a nudge."
+        actions={
+          <Link
+            to="/reports"
+            className="inline-flex h-10 items-center gap-2 rounded-field border border-line bg-cloth px-4 text-[14px] font-medium text-ink transition-colors hover:bg-cloth-2"
+          >
+            <CalendarDays className="h-4 w-4" aria-hidden="true" />
+            Reports
+          </Link>
+        }
+      />
+
+      {/* Today's receipt */}
+      <section className="overflow-hidden rounded-panel border border-line bg-cloth shadow-panel" aria-label="Today at a glance">
+        <div className="flex flex-wrap items-center justify-between gap-2 border-b border-dashed border-line px-4 py-2.5 sm:px-5">
+          <p className="text-[11.5px] font-semibold uppercase tracking-[0.14em] text-muted">Today · {formatDayHeading(today)}</p>
+          <p className="tnum text-[11.5px] text-muted">
+            {stats ? `${stats.today.orders} orders · ${formatWeight(stats.today.kg)}` : '—'}
+          </p>
+        </div>
+
+        {loading && !stats ? (
+          <div className="grid gap-4 p-5 sm:grid-cols-2 lg:grid-cols-4">
+            {Array.from({ length: 4 }).map((_, index) => (
+              <div key={index} className="space-y-2">
+                <Skeleton className="h-3 w-24" />
+                <Skeleton className="h-7 w-20" />
+                <Skeleton className="h-3 w-28" />
+              </div>
+            ))}
+          </div>
+        ) : (
+          <div className="grid grid-cols-2 gap-px bg-line lg:grid-cols-4">
+            <div className="bg-cloth px-4 py-4 sm:px-5">
+              <p className="text-[12.5px] text-muted">Orders taken today</p>
+              <p className="tnum mt-1 font-display text-[28px] leading-none text-ink">{stats?.today.orders ?? 0}</p>
+              <p className="mt-1.5">
+                <Trend current={stats?.today.orders ?? 0} previous={stats?.yesterday.orders ?? 0} />
+              </p>
+            </div>
+            <div className="bg-cloth px-4 py-4 sm:px-5">
+              <p className="text-[12.5px] text-muted">Sales today</p>
+              <p className="tnum mt-1 font-display text-[28px] leading-none text-ink">
+                {formatPeso(stats?.today.sales ?? 0)}
+              </p>
+              <p className="mt-1.5 text-[11.5px] text-muted">
+                {formatPeso(stats?.today.collected ?? 0)} collected
+              </p>
+            </div>
+            <div className="bg-cloth px-4 py-4 sm:px-5">
+              <p className="text-[12.5px] text-muted">In the shop now</p>
+              <p className="tnum mt-1 font-display text-[28px] leading-none text-ink">{inShop}</p>
+              <p className="mt-1.5 text-[11.5px] text-muted">
+                {statusCounts.received ?? 0} received · {statusCounts.washing ?? 0} washing
+              </p>
+            </div>
+            <div className="bg-cloth px-4 py-4 sm:px-5">
+              <p className="text-[12.5px] text-muted">Ready for pickup</p>
+              <p className="tnum mt-1 font-display text-[28px] leading-none text-ready">{stats?.ready ?? 0}</p>
+              <p className="mt-1.5 text-[11.5px] text-muted">
+                {readyOver24h > 0 ? `${readyOver24h} waiting over a day` : 'All fresh on the shelf'}
+              </p>
+            </div>
+          </div>
+        )}
+      </section>
+
+      <div className="grid gap-4 lg:grid-cols-3">
+        {/* Pipeline */}
+        <section className="rounded-panel border border-line bg-cloth p-5 shadow-panel lg:col-span-2" aria-labelledby="pipeline-heading">
+          <div className="flex items-center justify-between gap-3">
+            <h2 id="pipeline-heading" className="font-display text-[18px] text-ink">
+              Where the laundry is
+            </h2>
+            <Link to="/orders" className="inline-flex items-center gap-1 text-[12.5px] font-medium text-brand hover:underline">
+              All orders
+              <ArrowRight className="h-3.5 w-3.5" aria-hidden="true" />
+            </Link>
+          </div>
+
+          <div className="mt-4 space-y-2">
+            {STATUS_ORDER.map((key) => {
+              const count = statusCounts[key] ?? 0;
+              const total = stats?.totalOrders || 1;
+              const share = Math.round((count / total) * 100);
+
+              return (
+                <Link
+                  key={key}
+                  to={`/orders?status=${key}`}
+                  className="group flex items-center gap-3 rounded-field border border-transparent px-2 py-2 transition-colors hover:border-line hover:bg-cloth-2/60"
+                >
+                  <span className={cn('h-2 w-2 shrink-0 rounded-full', STATUS_DOT[key])} aria-hidden="true" />
+                  <span className="w-28 shrink-0 text-[13px] text-ink">{STATUS[key].label}</span>
+                  <span className="h-1.5 min-w-0 flex-1 overflow-hidden rounded-full bg-cloth-2" aria-hidden="true">
+                    <span
+                      className={cn('block h-full rounded-full', STATUS_BAR[key])}
+                      style={{ width: `${Math.max(share, count > 0 ? 3 : 0)}%` }}
+                    />
+                  </span>
+                  <span className="tnum w-8 shrink-0 text-right text-[13.5px] font-medium text-ink">{count}</span>
+                  <span className="tnum hidden w-10 shrink-0 text-right text-[11.5px] text-muted sm:block">{share}%</span>
+                </Link>
+              );
+            })}
+          </div>
+
+          <div className="mt-4 flex items-center justify-between gap-3 border-t border-line pt-3 text-[12.5px]">
+            <span className="text-muted">
+              {stats?.totalOrders ?? 0} orders on record · {stats?.completedOrders ?? 0} claimed
+            </span>
+            <span className="tnum text-muted">Avg ticket {formatPeso(stats?.avgTicket ?? 0)}</span>
+          </div>
+        </section>
+
+        {/* Attention */}
+        <section className="rounded-panel border border-line bg-cloth p-5 shadow-panel" aria-labelledby="attention-heading">
+          <div className="flex items-center gap-2">
+            <CircleAlert className="h-4 w-4 text-warning" aria-hidden="true" />
+            <h2 id="attention-heading" className="font-display text-[18px] text-ink">
+              Needs attention
+            </h2>
+          </div>
+
+          {loading && !stats ? (
+            <div className="mt-4 space-y-3">
+              <Skeleton className="h-10 w-full" />
+              <Skeleton className="h-10 w-full" />
+              <Skeleton className="h-10 w-full" />
+            </div>
+          ) : attentionCount === 0 ? (
+            <div className="mt-5 rounded-field bg-ready-soft px-4 py-4">
+              <p className="text-[13.5px] font-medium text-ready">Nothing is waiting on you.</p>
+              <p className="mt-1 text-[12.5px] leading-snug text-ready/80">
+                No overdue pickups, no rush orders open, and every ticket is paid.
+              </p>
+            </div>
+          ) : (
+            <ul className="mt-3 divide-y divide-line">
+              {readyOver24h > 0 && (
+                <li>
+                  <Link to="/reports?tab=unclaimed" className="group flex items-center gap-3 py-3">
+                    <span className="flex h-8 w-8 shrink-0 items-center justify-center rounded-full bg-ready-soft text-ready">
+                      <ClipboardList className="h-4 w-4" aria-hidden="true" />
+                    </span>
+                    <span className="min-w-0 flex-1">
+                      <span className="block text-[13px] font-medium text-ink">{readyOver24h} ready over a day</span>
+                      <span className="block text-[12px] text-muted">Call the customer or check the shelf.</span>
+                    </span>
+                    <ArrowUpRight className="h-4 w-4 shrink-0 text-muted group-hover:text-ink" aria-hidden="true" />
+                  </Link>
+                </li>
+              )}
+              {rushOpen > 0 && (
+                <li>
+                  <Link to="/orders?rush=1" className="group flex items-center gap-3 py-3">
+                    <span className="flex h-8 w-8 shrink-0 items-center justify-center rounded-full bg-ticket-soft text-ticket">
+                      <CircleAlert className="h-4 w-4" aria-hidden="true" />
+                    </span>
+                    <span className="min-w-0 flex-1">
+                      <span className="block text-[13px] font-medium text-ink">{rushOpen} rush orders open</span>
+                      <span className="block text-[12px] text-muted">Same-day promise is still running.</span>
+                    </span>
+                    <ArrowUpRight className="h-4 w-4 shrink-0 text-muted group-hover:text-ink" aria-hidden="true" />
+                  </Link>
+                </li>
+              )}
+              {unpaidOrders > 0 && (
+                <li>
+                  <Link to="/orders?paid=unpaid" className="group flex items-center gap-3 py-3">
+                    <span className="flex h-8 w-8 shrink-0 items-center justify-center rounded-full bg-warning-soft text-warning">
+                      <CircleAlert className="h-4 w-4" aria-hidden="true" />
+                    </span>
+                    <span className="min-w-0 flex-1">
+                      <span className="block text-[13px] font-medium text-ink">
+                        {unpaidOrders} {unpaidOrders === 1 ? 'ticket' : 'tickets'} unpaid
+                      </span>
+                      <span className="block text-[12px] text-muted">
+                        {formatPeso(stats?.outstandingBalance ?? 0)} still to collect.
+                      </span>
+                    </span>
+                    <ArrowUpRight className="h-4 w-4 shrink-0 text-muted group-hover:text-ink" aria-hidden="true" />
+                  </Link>
+                </li>
+              )}
+            </ul>
+          )}
+        </section>
+      </div>
+
+      <div className="grid gap-4 lg:grid-cols-3">
+        {/* Week */}
+        <section className="rounded-panel border border-line bg-cloth p-5 shadow-panel lg:col-span-2" aria-labelledby="week-heading">
+          <div className="flex items-start justify-between gap-3">
+            <div>
+              <h2 id="week-heading" className="font-display text-[18px] text-ink">
+                Last seven days
+              </h2>
+              <p className="mt-0.5 text-[12.5px] text-muted">Sales by day, newest on the right.</p>
+            </div>
+            <p className="tnum text-right text-[12.5px] text-muted">
+              <span className="block font-display text-[18px] text-ink">
+                {formatPeso((stats?.week || []).reduce((sum, day) => sum + day.revenue, 0))}
+              </span>
+              week to date
+            </p>
+          </div>
+
+          <div className="mt-4">
+            {stats?.week?.length ? (
+              <WeekBars week={stats.week} />
+            ) : (
+              <Skeleton className="h-36 w-full" />
+            )}
+          </div>
+        </section>
+
+        {/* Latest */}
+        <section className="rounded-panel border border-line bg-cloth p-5 shadow-panel" aria-labelledby="latest-heading">
+          <div className="flex items-center justify-between gap-3">
+            <h2 id="latest-heading" className="font-display text-[18px] text-ink">
+              Latest orders
+            </h2>
+            <Link to="/orders" className="text-[12.5px] font-medium text-brand hover:underline">
+              View all
+            </Link>
+          </div>
+
+          <ul className="mt-2 divide-y divide-line">
+            {latest?.orders?.length ? (
+              latest.orders.map((order) => (
+                <li key={order.id}>
+                  <Link
+                    to={`/orders?q=${encodeURIComponent(order.claimNo)}`}
+                    className="flex items-center justify-between gap-3 py-2.5"
+                  >
+                    <span className="min-w-0">
+                      <span className="block truncate text-[13px] font-medium text-ink">{order.customerName}</span>
+                      <span className="block truncate text-[11.5px] text-muted">
+                        {getServiceLabel(order.serviceType)} · {formatRelativeTime(order.createdAt)}
+                      </span>
+                    </span>
+                    <span className="tnum shrink-0 text-[12.5px] text-ink">{formatPeso(order.total)}</span>
+                  </Link>
+                </li>
+              ))
+            ) : (
+              <li className="py-3 text-[12.5px] text-muted">No orders yet today.</li>
+            )}
+          </ul>
+        </section>
+      </div>
+
+      <p className="text-[11.5px] text-muted">
+        Numbers update when you open this page. Use{' '}
+        <button type="button" onClick={refresh} className="font-medium text-brand hover:underline">
+          refresh
+        </button>{' '}
+        after a busy stretch at the counter.
+      </p>
+    </div>
+  );
 }
 
 export default Dashboard;

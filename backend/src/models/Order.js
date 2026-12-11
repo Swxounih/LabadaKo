@@ -4,8 +4,8 @@
  * Replaces the SQLite repository with MySQL
  */
 const { query, queryOne, insert, execute, transaction } = require('../config/database');
-const { computePrice, generateClaimNo } = require('../utils/pricing');
-const { daysBetween, toLocalDate } = require('../utils/dates');
+const { computePrice, generateClaimNo, round2 } = require('../utils/pricing');
+const { daysBetween, toLocalDate, getLocalToday, addDays, DEFAULT_TZ_OFFSET_HOURS } = require('../utils/dates');
 
 const ORDER_COLUMNS = `
   id, claim_no, customer_name, phone, service_type, weight_kg, rush, addons,
@@ -146,48 +146,108 @@ async function findByClaimNo(claimNo) {
 }
 
 /**
+ * Build reusable WHERE clauses for order filters.
+ * Kept separate from status so the status counts can ignore the active tab.
+ * @param {Object} filters - Search, service, payment and rush filters
+ * @returns {{sql: string, params: Array}} Clause fragment and params
+ */
+function buildFilterClauses({ q, service, paid, rush } = {}) {
+  const clauses = [];
+  const params = [];
+
+  if (q) {
+    const searchTerm = `%${q}%`;
+    clauses.push('(claim_no LIKE ? OR customer_name LIKE ? OR phone LIKE ?)');
+    params.push(searchTerm, searchTerm, searchTerm);
+  }
+
+  if (service) {
+    clauses.push('service_type = ?');
+    params.push(service);
+  }
+
+  if (paid === 'paid' || paid === true || paid === '1') {
+    clauses.push('paid = 1');
+  } else if (paid === 'unpaid' || paid === false || paid === '0') {
+    clauses.push('paid = 0');
+  }
+
+  if (rush === '1' || rush === true || rush === 'true') {
+    clauses.push('rush = 1');
+  } else if (rush === '0' || rush === false || rush === 'false') {
+    clauses.push('rush = 0');
+  }
+
+  return {
+    sql: clauses.length ? ` AND ${clauses.join(' AND ')}` : '',
+    params,
+  };
+}
+
+/**
  * List orders with optional filters
  * @param {Object} filters - Filter options
  * @param {string} [filters.status] - Filter by status
  * @param {string} [filters.q] - Search query (claim_no, customer_name, phone)
+ * @param {string} [filters.service] - Filter by service type
+ * @param {string} [filters.paid] - "paid" or "unpaid"
+ * @param {string} [filters.rush] - "1" or "0"
+ * @param {string} [filters.sort] - newest | oldest | total | waiting
  * @param {number} [filters.page=1] - Page number
  * @param {number} [filters.limit=50] - Items per page
- * @returns {Promise<Object>} { orders, pagination }
+ * @returns {Promise<Object>} { orders, counts, pagination }
  */
-async function listOrders({ status, q, page = 1, limit = 50 } = {}) {
-  let sql = `SELECT ${ORDER_COLUMNS} FROM orders WHERE 1=1`;
-  const params = [];
+async function listOrders({ status, q, service, paid, rush, sort = 'newest', page = 1, limit = 50 } = {}) {
+  const base = buildFilterClauses({ q, service, paid, rush });
+
+  let where = `WHERE 1=1${base.sql}`;
+  const params = [...base.params];
 
   if (status) {
-    sql += ' AND status = ?';
+    where += ' AND status = ?';
     params.push(status);
   }
 
-  if (q) {
-    sql += ' AND (claim_no LIKE ? OR customer_name LIKE ? OR phone LIKE ?)';
-    const searchTerm = `%${q}%`;
-    params.push(searchTerm, searchTerm, searchTerm);
+  const countRow = await queryOne(
+    `SELECT COUNT(*) AS total FROM orders ${where}`,
+    params
+  );
+  const total = Number(countRow?.total || 0);
+
+  // Status counts respect search/service/payment/rush, but not the status tab.
+  const countRows = await query(
+    `SELECT status, COUNT(*) AS count FROM orders WHERE 1=1${base.sql} GROUP BY status`,
+    base.params
+  );
+
+  const counts = { all: 0, received: 0, washing: 0, ready: 0, claimed: 0 };
+  for (const row of countRows) {
+    const value = Number(row.count);
+    counts[row.status] = value;
+    counts.all += value;
   }
 
-  // Get total count for pagination
-  const countSql = sql.replace(`SELECT ${ORDER_COLUMNS}`, 'SELECT COUNT(*) as total');
-  const [{ total }] = await query(countSql, params);
+  const sortSql = {
+    newest: 'id DESC',
+    oldest: 'id ASC',
+    total: 'total DESC, id DESC',
+    waiting: 'COALESCE(ready_at, created_at) ASC, id ASC',
+  }[sort] || 'id DESC';
 
-  // Add ordering and pagination
-  sql += ' ORDER BY id DESC LIMIT ? OFFSET ?';
-  params.push(limit, (page - 1) * limit);
-
-  const rows = await query(sql, params);
-  const orders = rows.map(toOrder);
+  const rows = await query(
+    `SELECT ${ORDER_COLUMNS} FROM orders ${where} ORDER BY ${sortSql} LIMIT ? OFFSET ?`,
+    [...params, limit, (page - 1) * limit]
+  );
 
   return {
-    orders,
+    orders: rows.map(toOrder),
+    counts,
     pagination: {
       page,
       limit,
-      total,
+      totalItems: total,
       totalPages: Math.ceil(total / limit),
-    }
+    },
   };
 }
 
@@ -297,28 +357,120 @@ async function countByClaimPrefix(prefix) {
 }
 
 /**
- * Get order statistics for dashboard
+ * Find orders created between two local dates (inclusive)
+ * @param {string} from - Start date (YYYY-MM-DD)
+ * @param {string} to - End date (YYYY-MM-DD)
+ * @returns {Promise<Array>} Orders in range
+ */
+async function findBetween(from, to) {
+  const rows = await query(
+    `SELECT ${ORDER_COLUMNS} FROM orders
+     WHERE DATE(created_at) BETWEEN ? AND ?
+     ORDER BY created_at ASC, id ASC`,
+    [from, to]
+  );
+  return rows.map(toOrder);
+}
+
+/**
+ * Get order statistics for the dashboard
  * @returns {Promise<Object>} Statistics
  */
 async function getStatistics() {
-  const [totalResult, pendingResult, completedResult, revenueResult] = await Promise.all([
-    queryOne('SELECT COUNT(*) as count FROM orders'),
-    queryOne('SELECT COUNT(*) as count FROM orders WHERE status != "claimed"'),
-    queryOne('SELECT COUNT(*) as count FROM orders WHERE status = "claimed"'),
-    queryOne('SELECT COALESCE(SUM(total), 0) as total FROM orders WHERE paid = 1'),
+  const [totals, statusRows, todayRow, yesterdayRow, weekRows, opsRow] = await Promise.all([
+    queryOne(`
+      SELECT
+        COUNT(*) AS totalOrders,
+        COALESCE(SUM(total), 0) AS lifetimeSales,
+        COALESCE(SUM(CASE WHEN paid = 1 THEN total ELSE 0 END), 0) AS totalRevenue,
+        COALESCE(SUM(CASE WHEN paid = 0 THEN total ELSE 0 END), 0) AS outstandingBalance,
+        COALESCE(SUM(CASE WHEN paid = 0 THEN 1 ELSE 0 END), 0) AS unpaidCount,
+        COALESCE(AVG(total), 0) AS avgTicket
+      FROM orders
+    `),
+    query('SELECT status, COUNT(*) AS count FROM orders GROUP BY status'),
+    queryOne(`
+      SELECT
+        COUNT(*) AS orders,
+        COALESCE(SUM(weight_kg), 0) AS kg,
+        COALESCE(SUM(total), 0) AS sales,
+        COALESCE(SUM(CASE WHEN paid = 1 THEN total ELSE 0 END), 0) AS collected
+      FROM orders
+      WHERE DATE(created_at) = CURDATE()
+    `),
+    queryOne(`
+      SELECT
+        COUNT(*) AS orders,
+        COALESCE(SUM(total), 0) AS sales,
+        COALESCE(SUM(CASE WHEN paid = 1 THEN total ELSE 0 END), 0) AS collected
+      FROM orders
+      WHERE DATE(created_at) = CURDATE() - INTERVAL 1 DAY
+    `),
+    query(`
+      SELECT
+        DATE_FORMAT(created_at, '%Y-%m-%d') AS date,
+        COUNT(*) AS orders,
+        COALESCE(SUM(total), 0) AS revenue
+      FROM orders
+      WHERE DATE(created_at) >= CURDATE() - INTERVAL 6 DAY
+      GROUP BY DATE_FORMAT(created_at, '%Y-%m-%d')
+      ORDER BY date
+    `),
+    queryOne(`
+      SELECT
+        COALESCE(SUM(CASE WHEN status = 'ready' THEN 1 ELSE 0 END), 0) AS ready,
+        COALESCE(SUM(CASE WHEN status = 'ready' AND ready_at < NOW() - INTERVAL 24 HOUR THEN 1 ELSE 0 END), 0) AS readyOver24h,
+        COALESCE(SUM(CASE WHEN rush = 1 AND status <> 'claimed' THEN 1 ELSE 0 END), 0) AS rushOpen,
+        COALESCE(SUM(CASE WHEN status IN ('received', 'washing') THEN 1 ELSE 0 END), 0) AS inProgress
+      FROM orders
+    `),
   ]);
 
-  // Unpaid orders total
-  const unpaidResult = await queryOne(
-    'SELECT COALESCE(SUM(total), 0) as total FROM orders WHERE paid = 0'
-  );
+  const byStatus = { received: 0, washing: 0, ready: 0, claimed: 0 };
+  for (const row of statusRows) {
+    byStatus[row.status] = Number(row.count);
+  }
+
+  const todayDate = getLocalToday(DEFAULT_TZ_OFFSET_HOURS);
+  const weekMap = new Map(weekRows.map((row) => [row.date, row]));
+  const week = [];
+
+  for (let offset = 6; offset >= 0; offset -= 1) {
+    const date = addDays(todayDate, -offset);
+    const row = weekMap.get(date);
+    week.push({
+      date,
+      orders: Number(row?.orders || 0),
+      revenue: round2(Number(row?.revenue || 0)),
+    });
+  }
 
   return {
-    totalOrders: totalResult?.count || 0,
-    pendingOrders: pendingResult?.count || 0,
-    completedOrders: completedResult?.count || 0,
-    totalRevenue: parseFloat(revenueResult?.total || 0),
-    outstandingBalance: parseFloat(unpaidResult?.total || 0),
+    totalOrders: Number(totals?.totalOrders || 0),
+    pendingOrders: Number(opsRow?.inProgress || 0),
+    completedOrders: byStatus.claimed,
+    totalRevenue: round2(Number(totals?.totalRevenue || 0)),
+    outstandingBalance: round2(Number(totals?.outstandingBalance || 0)),
+    lifetimeSales: round2(Number(totals?.lifetimeSales || 0)),
+    unpaidCount: Number(totals?.unpaidCount || 0),
+    avgTicket: round2(Number(totals?.avgTicket || 0)),
+    byStatus,
+    inShop: byStatus.received + byStatus.washing + byStatus.ready,
+    ready: byStatus.ready,
+    readyOver24h: Number(opsRow?.readyOver24h || 0),
+    rushOpen: Number(opsRow?.rushOpen || 0),
+    today: {
+      orders: Number(todayRow?.orders || 0),
+      kg: round2(Number(todayRow?.kg || 0)),
+      sales: round2(Number(todayRow?.sales || 0)),
+      collected: round2(Number(todayRow?.collected || 0)),
+    },
+    yesterday: {
+      orders: Number(yesterdayRow?.orders || 0),
+      sales: round2(Number(yesterdayRow?.sales || 0)),
+      collected: round2(Number(yesterdayRow?.collected || 0)),
+    },
+    week,
   };
 }
 
@@ -332,6 +484,7 @@ module.exports = {
   findReady,
   findAll,
   findByDate,
+  findBetween,
   countByClaimPrefix,
   getStatistics,
   toOrder,

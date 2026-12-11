@@ -14,10 +14,14 @@ module.exports = {
    */
   async list(req, res, next) {
     try {
-      const { status, q, page, limit } = req.query;
+      const { status, q, service, paid, rush, sort, page, limit } = req.query;
       const result = await orderService.list({
         status,
         q,
+        service,
+        paid,
+        rush,
+        sort: sort || 'newest',
         page: page ? parseInt(page, 10) : 1,
         limit: limit ? parseInt(limit, 10) : 50,
       });

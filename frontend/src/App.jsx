@@ -1,30 +1,26 @@
-import { BrowserRouter, Routes, Route, Navigate } from 'react-router-dom';
-import { MainLayout, PublicLayout } from './components/layout';
-import { Dashboard, Reports, Tracking, Landing } from './pages';
+import { BrowserRouter, Navigate, Route, Routes } from 'react-router-dom';
+import { AppShell } from './components/layout';
+import { Dashboard, Landing, Orders, Reports, Tracking } from './pages';
 import './index.css';
 
 /**
- * Main App Component with Routing
+ * App routes.
+ * Public: the landing page and order tracking.
+ * Staff: dashboard, orders, reports inside the persistent shell.
  */
 function App() {
   return (
     <BrowserRouter>
       <Routes>
-        {/* Public routes */}
         <Route path="/" element={<Landing />} />
-        <Route path="/track" element={
-          <PublicLayout>
-            <Tracking />
-          </PublicLayout>
-        } />
+        <Route path="/track" element={<Tracking />} />
 
-        {/* Staff routes (protected in future) */}
-        <Route element={<MainLayout />}>
-          <Route index element={<Dashboard />} />
-          <Route path="reports" element={<Reports />} />
+        <Route element={<AppShell />}>
+          <Route path="/dashboard" element={<Dashboard />} />
+          <Route path="/orders" element={<Orders />} />
+          <Route path="/reports" element={<Reports />} />
         </Route>
 
-        {/* Redirect unknown routes to landing */}
         <Route path="*" element={<Navigate to="/" replace />} />
       </Routes>
     </BrowserRouter>

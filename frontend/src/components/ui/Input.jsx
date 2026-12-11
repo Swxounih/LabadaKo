@@ -1,8 +1,8 @@
 import { forwardRef } from 'react';
+import { cn } from '../../utils';
 
 /**
- * Input Component
- * Text input with label, error, and helper text support
+ * Input — one field shell for input and textarea.
  */
 const Input = forwardRef(({
   label,
@@ -10,47 +10,82 @@ const Input = forwardRef(({
   helperText,
   className = '',
   id,
+  name,
   required = false,
   disabled = false,
+  icon,
+  as = 'input',
+  rows = 3,
   ...props
 }, ref) => {
-  const inputId = id || label?.toLowerCase().replace(/\s+/g, '-');
+  const fieldId = id || name || label?.toLowerCase().replace(/\s+/g, '-');
+  const describedBy = error
+    ? `${fieldId}-error`
+    : helperText
+      ? `${fieldId}-helper`
+      : undefined;
+
+  const fieldClasses = cn(
+    'w-full rounded-field border bg-cloth px-3 text-[14px] text-ink placeholder:text-muted',
+    'transition-colors duration-150 focus:border-brand focus:outline-none focus:ring-2 focus:ring-brand/20',
+    'disabled:cursor-not-allowed disabled:bg-cloth-2 disabled:text-muted',
+    as === 'textarea' ? 'min-h-[76px] py-2.5 leading-relaxed' : 'h-10',
+    icon && as !== 'textarea' ? 'pl-10' : '',
+    error ? 'border-danger focus:border-danger focus:ring-danger/20' : 'border-line'
+  );
 
   return (
-    <div className={`w-full ${className}`}>
+    <div className={cn('w-full', className)}>
       {label && (
-        <label htmlFor={inputId} className="block text-sm font-medium text-slate-700 dark:text-slate-300 mb-1.5">
+        <label htmlFor={fieldId} className="mb-1.5 block text-[13px] font-medium text-ink-2">
           {label}
-          {required && <span className="text-red-500 ml-1" aria-hidden="true">*</span>}
+          {required && <span className="ml-1 text-ticket" aria-hidden="true">*</span>}
         </label>
       )}
-      <input
-        ref={ref}
-        id={inputId}
-        disabled={disabled}
-        className={`
-          w-full px-3 py-2 text-base
-          bg-white dark:bg-slate-800
-          border rounded-lg
-          border-slate-300 dark:border-slate-600
-          text-slate-900 dark:text-slate-100
-          placeholder:text-slate-400 dark:placeholder:text-slate-500
-          transition-colors duration-150
-          focus:outline-none focus:ring-2 focus:ring-sky-500 focus:border-transparent
-          disabled:bg-slate-100 disabled:text-slate-500 disabled:cursor-not-allowed dark:disabled:bg-slate-700
-          ${error ? 'border-red-500 focus:ring-red-500' : ''}
-        `}
-        aria-invalid={error ? 'true' : 'false'}
-        aria-describedby={error ? `${inputId}-error` : helperText ? `${inputId}-helper` : undefined}
-        {...props}
-      />
+      <div className="relative">
+        {icon && (
+          <div
+            className={cn(
+              'pointer-events-none absolute left-3 w-4 text-muted',
+              as === 'textarea' ? 'top-3' : 'top-1/2 -translate-y-1/2'
+            )}
+            aria-hidden="true"
+          >
+            {icon}
+          </div>
+        )}
+        {as === 'textarea' ? (
+          <textarea
+            ref={ref}
+            id={fieldId}
+            name={name}
+            rows={rows}
+            disabled={disabled}
+            className={fieldClasses}
+            aria-invalid={error ? 'true' : 'false'}
+            aria-describedby={describedBy}
+            {...props}
+          />
+        ) : (
+          <input
+            ref={ref}
+            id={fieldId}
+            name={name}
+            disabled={disabled}
+            className={fieldClasses}
+            aria-invalid={error ? 'true' : 'false'}
+            aria-describedby={describedBy}
+            {...props}
+          />
+        )}
+      </div>
       {error && (
-        <p id={`${inputId}-error`} className="mt-1.5 text-sm text-red-600 dark:text-red-400" role="alert">
+        <p id={`${fieldId}-error`} className="mt-1.5 text-[12.5px] text-danger" role="alert">
           {error}
         </p>
       )}
       {helperText && !error && (
-        <p id={`${inputId}-helper`} className="mt-1.5 text-sm text-slate-500 dark:text-slate-400">
+        <p id={`${fieldId}-helper`} className="mt-1.5 text-[12.5px] text-muted">
           {helperText}
         </p>
       )}

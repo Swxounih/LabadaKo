@@ -3,10 +3,36 @@
  * Read-only reporting built on top of the order repository
  */
 const Order = require('../models/Order');
-const { daysBetween, toLocalDate, DEFAULT_TZ_OFFSET_HOURS } = require('../utils/dates');
+const { daysBetween, toLocalDate, addDays, daysApart, DEFAULT_TZ_OFFSET_HOURS } = require('../utils/dates');
 
 function round2(n) {
   return Math.round(n * 100) / 100;
+}
+
+/**
+ * Summarise a set of orders into report totals.
+ * @param {Array} rows - Orders
+ * @returns {Object} Totals
+ */
+function summarizeRows(rows) {
+  let sales = 0;
+  let collected = 0;
+  let kg = 0;
+
+  for (const order of rows) {
+    sales += order.total;
+    kg += order.weightKg;
+    if (order.paid) collected += order.total;
+  }
+
+  return {
+    orders: rows.length,
+    kg: round2(kg),
+    sales: round2(sales),
+    collected: round2(collected),
+    receivable: round2(sales - collected),
+    avgTicket: rows.length ? round2(sales / rows.length) : 0,
+  };
 }
 
 /**
@@ -67,6 +93,66 @@ function createReportService({ orderRepo = Order } = {}) {
         averageOrder: rows.length ? round2(totalSales / rows.length) : 0,
         byService,
         orders: rows,
+      };
+    },
+
+    /**
+     * Sales report for a date range, with optional previous-period comparison.
+     * @param {string} from - Start date (YYYY-MM-DD)
+     * @param {string} to - End date (YYYY-MM-DD)
+     * @param {Object} [options]
+     * @param {boolean} [options.compare=false] - Include the previous period
+     * @returns {Promise<Object>} Range report
+     */
+    async range(from, to, { compare = false } = {}) {
+      const rows = await orderRepo.findBetween(from, to);
+
+      const byService = {};
+      const byDay = {};
+      const dayCount = daysApart(from, to) + 1;
+
+      for (let i = 0; i < dayCount; i += 1) {
+        byDay[addDays(from, i)] = { date: addDays(from, i), orders: 0, kg: 0, sales: 0, collected: 0 };
+      }
+
+      for (const order of rows) {
+        const day = toLocalDate(order.createdAt, DEFAULT_TZ_OFFSET_HOURS);
+        const service = byService[order.serviceType] ||= { count: 0, kg: 0, sales: 0 };
+        service.count += 1;
+        service.kg = round2(service.kg + order.weightKg);
+        service.sales = round2(service.sales + order.total);
+
+        if (byDay[day]) {
+          byDay[day].orders += 1;
+          byDay[day].kg = round2(byDay[day].kg + order.weightKg);
+          byDay[day].sales = round2(byDay[day].sales + order.total);
+          if (order.paid) byDay[day].collected = round2(byDay[day].collected + order.total);
+        }
+      }
+
+      const summary = summarizeRows(rows);
+      let previous = null;
+
+      if (compare) {
+        const span = daysApart(from, to) + 1;
+        const previousTo = addDays(from, -1);
+        const previousFrom = addDays(previousTo, -(span - 1));
+        const previousRows = await orderRepo.findBetween(previousFrom, previousTo);
+        previous = { ...summarizeRows(previousRows), from: previousFrom, to: previousTo };
+      }
+
+      return {
+        from,
+        to,
+        generatedAt: new Date().toISOString(),
+        summary,
+        previous,
+        paidSplit: {
+          collected: summary.collected,
+          receivable: summary.receivable,
+        },
+        byService,
+        byDay: Object.values(byDay).sort((a, b) => a.date.localeCompare(b.date)),
       };
     },
   };

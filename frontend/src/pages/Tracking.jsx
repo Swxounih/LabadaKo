@@ -1,241 +1,278 @@
-import { useState, useEffect, useCallback } from 'react';
-import { useSearchParams, useNavigate } from 'react-router-dom';
-import { Package, Search, CheckCircle, Circle, AlertCircle, Clock, ArrowLeft, CreditCard, Weight, Tag } from 'lucide-react';
+import { useCallback, useEffect, useRef, useState } from 'react';
+import { useSearchParams } from 'react-router-dom';
+import { Check, CircleAlert, Clock, CreditCard, Package, Search, Weight } from 'lucide-react';
 import { trackApi } from '../services/api';
-import { useApi, useMutation } from '../hooks';
-import Card from '../components/ui/Card';
-import { Button, Badge } from '../components/ui';
-import { PublicLayout } from '../components/layout';
-import { formatPeso, formatDate, getServiceLabel, formatRelativeTime } from '../utils';
+import { useApi } from '../hooks';
+import { Button, Card, EmptyState, StatusBadge } from '../components/ui';
+import PublicLayout from '../components/layout/PublicLayout';
+import {
+  STATUS,
+  STATUS_ORDER,
+  cn,
+  formatDate,
+  formatPeso,
+  formatRelativeTime,
+  formatWeight,
+} from '../utils';
 
-const steps = ['received', 'washing', 'ready', 'claimed'];
-const stepLabels = {
-  received: 'Received',
-  washing: 'Washing',
-  ready: 'Ready for Pickup',
-  claimed: 'Claimed',
-};
-const stepMessages = {
-  received: 'We have your laundry and it is waiting in line.',
-  washing: 'Your laundry is being washed right now.',
-  ready: 'Your laundry is ready! You can pick it up anytime during shop hours.',
-  claimed: 'This order has already been picked up. Thank you!',
-};
-const stepIcons = {
-  received: Package,
-  washing: AlertCircle,
-  ready: CheckCircle,
-  claimed: CheckCircle,
+const MESSAGES = {
+  received: 'We have your laundry. It is in the intake basket, waiting for a machine.',
+  washing: 'Your laundry is in the wash right now.',
+  ready: 'Your laundry is clean, folded, and ready to pick up. See you soon!',
+  claimed: 'This order has been picked up. Thank you for trusting us with your laundry.',
 };
 
 /**
- * Tracking Page - Public Order Lookup
+ * Tracking — the customer side of the claim stub.
  */
 export function Tracking() {
   const [searchParams, setSearchParams] = useSearchParams();
-  const navigate = useNavigate();
+  const initialClaim = searchParams.get('c') || '';
+  const [claimNo, setClaimNo] = useState(initialClaim);
+  const [submitted, setSubmitted] = useState(Boolean(initialClaim));
+  const inputRef = useRef(null);
+  const didInitialLookup = useRef(false);
 
-  const [claimNo, setClaimNo] = useState(searchParams.get('c') || '');
-  const [submitted, setSubmitted] = useState(false);
+  const lookup = useCallback((claim) => trackApi.lookup(String(claim).trim().toUpperCase()), []);
+  const { data: order, loading, error, execute } = useApi(lookup, { immediate: false });
 
-  // Fetch order when claimNo changes
-  const { data: order, loading, error, refetch } = useApi(
-    () => trackApi.lookup(claimNo),
-    { immediate: false }
-  );
+  useEffect(() => {
+    if (didInitialLookup.current || !initialClaim) return;
+    didInitialLookup.current = true;
+    execute(initialClaim);
+  }, [execute, initialClaim]);
 
-  const handleSubmit = useCallback((e) => {
-    e.preventDefault();
+  const handleSubmit = (event) => {
+    event.preventDefault();
     const trimmed = claimNo.trim().toUpperCase();
-    if (!trimmed) return;
-
+    if (!trimmed) {
+      inputRef.current?.focus();
+      return;
+    }
+    setClaimNo(trimmed);
     setSubmitted(true);
     setSearchParams({ c: trimmed }, { replace: true });
-    refetch();
-  }, [claimNo, refetch, setSearchParams]);
+    execute(trimmed);
+  };
 
-  const handleClear = useCallback(() => {
+  const handleClear = () => {
     setClaimNo('');
     setSubmitted(false);
     setSearchParams({}, { replace: true });
-  }, [setSearchParams]);
+    inputRef.current?.focus();
+  };
 
-  // Auto-search if claimNo in URL on mount
-  useEffect(() => {
-    const initialClaim = searchParams.get('c');
-    if (initialClaim) {
-      setClaimNo(initialClaim);
-      setSubmitted(true);
-      refetch();
-    }
-  }, [searchParams, refetch]);
+  const stepIndex = order ? STATUS_ORDER.indexOf(order.status) : -1;
+  const historyByStatus = new Map((order?.history || []).map((entry) => [entry.status, entry]));
 
   return (
-    <PublicLayout title="LabadaKo">
-      <div className="text-center mb-8">
-        <h1 className="text-3xl font-bold mb-2 flex items-center justify-center gap-2">
-          <Package className="w-8 h-8 text-sky-600" />
-          Is my laundry ready?
-        </h1>
-        <p className="text-slate-600 dark:text-slate-400">
-          Enter the claim stub number printed on your receipt.
-        </p>
-      </div>
+    <PublicLayout>
+      <div className="mx-auto max-w-2xl">
+        <div className="text-center">
+          <span className="inline-flex h-12 w-12 items-center justify-center rounded-full bg-brand-soft text-brand">
+            <Package className="h-5 w-5" aria-hidden="true" />
+          </span>
+          <p className="mt-5 text-[11.5px] font-semibold uppercase tracking-[0.16em] text-muted">Track an order</p>
+          <h1 className="mt-2 font-display text-[30px] leading-tight text-ink sm:text-[36px]">
+            Is my laundry ready?
+          </h1>
+          <p className="mx-auto mt-2 max-w-md text-[14px] leading-relaxed text-muted">
+            Type the claim number printed on your stub. No account, no app — just the number.
+          </p>
+        </div>
 
-      {/* Search Form */}
-      <Card className="mb-6">
-        <form onSubmit={handleSubmit} className="flex gap-2">
-          <div className="flex-1 relative">
-            <Search className="absolute left-3 top-1/2 -translate-y-1/2 w-5 h-5 text-slate-400" />
-            <input
-              id="claimNo"
-              type="text"
-              placeholder="LS-20261208-0001"
-              value={claimNo}
-              onChange={(e) => setClaimNo(e.target.value.toUpperCase())}
-              required
-              className="w-full pl-10 pr-4 py-3 font-mono uppercase border border-slate-300 dark:border-slate-600 rounded-lg text-lg focus:outline-none focus:ring-2 focus:ring-sky-500 focus:border-transparent bg-white dark:bg-slate-800"
-              autoFocus
-              disabled={loading}
-            />
-          </div>
-          <Button
-            type="submit"
-            loading={loading}
-            className="whitespace-nowrap px-6"
-          >
-            Check
-          </Button>
-        </form>
-
-        {submitted && !loading && !order && !error && (
-          <p className="mt-3 text-center text-slate-500">Enter a claim number to check status</p>
-        )}
-      </Card>
-
-      {/* Results */}
-      <div id="result">
-        {loading && (
-          <Card className="text-center py-8">
-            <div className="flex justify-center items-center gap-2 text-sky-600">
-              <div className="animate-spin rounded-full h-6 w-6 border-2 border-sky-600 border-t-transparent" />
-              <span>Checking…</span>
+        <Card padding="lg" elevated className="mt-7">
+          <form onSubmit={handleSubmit} className="flex flex-col gap-2.5 sm:flex-row">
+            <div className="relative flex-1">
+              <Search
+                className="pointer-events-none absolute left-3.5 top-1/2 h-4 w-4 -translate-y-1/2 text-muted"
+                aria-hidden="true"
+              />
+              <label htmlFor="claim-no" className="sr-only">
+                Claim stub number
+              </label>
+              <input
+                ref={inputRef}
+                id="claim-no"
+                type="text"
+                value={claimNo}
+                onChange={(event) => setClaimNo(event.target.value.toUpperCase())}
+                placeholder="LS-20261211-0001"
+                autoComplete="off"
+                autoCapitalize="characters"
+                spellCheck="false"
+                className="h-12 w-full rounded-field border border-line bg-cloth pl-10 pr-3 font-mono text-[15px] uppercase tracking-wide text-ink placeholder:font-sans placeholder:normal-case placeholder:tracking-normal placeholder:text-muted focus:border-brand focus:outline-none focus:ring-2 focus:ring-brand/20"
+                disabled={loading}
+                required
+              />
             </div>
-          </Card>
-        )}
-
-        {error && !loading && (
-          <Card className="bg-red-50 dark:bg-red-900/20 border-red-200 dark:border-red-800">
-            <div className="flex items-center gap-3 p-4 text-red-700 dark:text-red-400">
-              <AlertCircle className="w-6 h-6 flex-shrink-0" />
-              <div>
-                <p className="font-medium">Unable to find order</p>
-                <p className="text-sm">No order found for that claim stub number. Please check and try again.</p>
-              </div>
-            </div>
-            <Button variant="outline" onClick={handleClear} className="mx-4 mb-4">
-              <ArrowLeft className="w-4 h-4 mr-1" />
-              Try Another
+            <Button type="submit" size="lg" loading={loading} className="sm:w-auto">
+              Check status
             </Button>
-          </Card>
-        )}
+          </form>
+          <p className="mt-2.5 text-[12px] text-muted">
+            The number looks like <span className="font-mono text-ink-2">LS-20261211-0001</span> and is on your stub.
+          </p>
+        </Card>
 
-        {order && !loading && (
-          <Card>
-            <div className="flex justify-between items-start mb-4">
-              <div>
-                <div className="text-sm text-slate-500 dark:text-slate-400">
-                  Hi {order.customerName}!
+        <div className="mt-6" aria-live="polite">
+          {loading && (
+            <Card padding="lg" className="text-center">
+              <div className="flex items-center justify-center gap-3 text-brand">
+                <span
+                  className="h-5 w-5 animate-spin rounded-full border-2 border-brand-line border-t-brand"
+                  aria-hidden="true"
+                />
+                <span className="text-[13.5px] font-medium">Looking up your order…</span>
+              </div>
+            </Card>
+          )}
+
+          {error && !loading && submitted && (
+            <Card padding="lg" className="border-danger/30 bg-danger-soft">
+              <div className="flex items-start gap-3">
+                <CircleAlert className="mt-0.5 h-5 w-5 shrink-0 text-danger" aria-hidden="true" />
+                <div>
+                  <p className="text-[15px] font-semibold text-danger">We could not find that claim number.</p>
+                  <p className="mt-1 text-[13px] leading-relaxed text-danger/80">
+                    Check the stub for typos. If it still will not work, call the shop and we will look it up for you.
+                  </p>
+                  <Button variant="secondary" size="sm" onClick={handleClear} className="mt-3">
+                    Try another number
+                  </Button>
                 </div>
-                <div className="font-mono font-bold text-lg">{order.claimNo}</div>
               </div>
-              <Badge
-                variant={order.status === 'ready' ? 'success' : 'primary'}
-                className="text-sm"
-              >
-                {stepLabels[order.status]}
-              </Badge>
-            </div>
+            </Card>
+          )}
 
-            <p className="mb-6 text-slate-600 dark:text-slate-400">
-              {stepMessages[order.status]}
-            </p>
+          {!loading && !error && !order && submitted && (
+            <EmptyState
+              icon={Search}
+              title="Enter a claim number above"
+              description="We will show the order status, what it contains, and what you will pay."
+            />
+          )}
 
-            {/* Progress Timeline */}
-            <ol className="space-y-4 mb-6" role="list" aria-label="Order progress">
-              {steps.map((step, index) => {
-                const stepIndex = steps.indexOf(order.status);
-                const isCompleted = index < stepIndex || order.status === 'claimed';
-                const isCurrent = index === stepIndex;
-                const Icon = stepIcons[step];
-                const historyEntry = order.history?.find(h => h.status === step);
+          {order && !loading && (
+            <Card padding="none" elevated className="overflow-hidden animate-rise">
+              <div className="border-b border-line px-5 py-4 sm:px-6">
+                <div className="flex flex-wrap items-start justify-between gap-3">
+                  <div>
+                    <p className="text-[12.5px] text-muted">
+                      Hello, <span className="font-medium text-ink">{order.customerName}</span>
+                    </p>
+                    <p className="mt-0.5 font-mono text-[20px] font-medium tracking-wide text-ink">{order.claimNo}</p>
+                  </div>
+                  <StatusBadge status={order.status} className="px-3 py-1.5 text-[12.5px]" />
+                </div>
+                <p className="mt-3 text-[13.5px] leading-relaxed text-ink-2">{MESSAGES[order.status]}</p>
+              </div>
 
-                return (
-                  <li key={step} className="flex items-center gap-3">
-                    <span className={cn(
-                      'w-8 h-8 rounded-full flex items-center justify-center text-sm font-bold flex-shrink-0',
-                      isCompleted || isCurrent
-                        ? 'bg-sky-600 text-white'
-                        : 'bg-slate-200 dark:bg-slate-700 text-slate-500 dark:text-slate-400'
-                    )}>
-                      {isCompleted ? (
-                        <CheckCircle className="w-5 h-5" />
-                      ) : isCurrent && order.status !== 'claimed' ? (
-                        <span>{index + 1}</span>
-                      ) : (
-                        <Icon className="w-5 h-5" />
-                      )}
+              <div className="px-5 py-5 sm:px-6">
+                <ol className="grid grid-cols-4" aria-label="Order progress">
+                  {STATUS_ORDER.map((key, index) => {
+                    const done = index < stepIndex;
+                    const current = index === stepIndex;
+                    const entry = historyByStatus.get(key);
+
+                    return (
+                      <li key={key} className="relative flex flex-col items-center text-center">
+                        {index < STATUS_ORDER.length - 1 && (
+                          <span
+                            className={cn(
+                              'absolute left-1/2 top-[13px] h-0.5 w-full',
+                              index < stepIndex ? 'bg-brand' : 'bg-line'
+                            )}
+                            aria-hidden="true"
+                          />
+                        )}
+                        <span
+                          className={cn(
+                            'relative z-10 flex h-7 w-7 items-center justify-center rounded-full border text-[11px] font-semibold',
+                            done
+                              ? 'border-brand bg-brand text-white'
+                              : current
+                                ? 'border-brand bg-cloth text-brand ring-2 ring-brand/20'
+                                : 'border-line bg-cloth text-muted'
+                          )}
+                        >
+                          {done ? <Check className="h-3.5 w-3.5" aria-hidden="true" /> : index + 1}
+                        </span>
+                        <span
+                          className={cn(
+                            'mt-2 text-[11.5px] leading-tight',
+                            done || current ? 'font-medium text-ink' : 'text-muted'
+                          )}
+                        >
+                          {STATUS[key].short}
+                        </span>
+                        <span className="mt-0.5 hidden text-[10px] text-muted sm:block">
+                          {entry?.changedAt ? formatRelativeTime(entry.changedAt) : current ? 'Now' : ''}
+                        </span>
+                      </li>
+                    );
+                  })}
+                </ol>
+              </div>
+
+              <div className="border-t border-dashed border-line px-5 py-5 sm:px-6">
+                <dl className="grid gap-4 sm:grid-cols-2">
+                  <div className="flex items-center gap-3">
+                    <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-full bg-cloth-2 text-ink-2">
+                      <Package className="h-4 w-4" aria-hidden="true" />
                     </span>
-                    <span className={cn(
-                      'flex-1',
-                      isCompleted || isCurrent ? 'font-semibold' : 'text-slate-400 dark:text-slate-500'
-                    )}>
-                      {stepLabels[step]}
+                    <div className="min-w-0">
+                      <dt className="text-[11.5px] text-muted">Service</dt>
+                      <dd className="truncate text-[13.5px] font-medium text-ink">{order.serviceType}</dd>
+                    </div>
+                  </div>
+                  <div className="flex items-center gap-3">
+                    <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-full bg-cloth-2 text-ink-2">
+                      <Weight className="h-4 w-4" aria-hidden="true" />
                     </span>
-                    <span className="text-xs text-slate-500 dark:text-slate-400 whitespace-nowrap">
-                      {historyEntry?.changedAt ? formatRelativeTime(historyEntry.changedAt) : ''}
+                    <div>
+                      <dt className="text-[11.5px] text-muted">Weight</dt>
+                      <dd className="text-[13.5px] font-medium text-ink">{formatWeight(order.weightKg)}</dd>
+                    </div>
+                  </div>
+                  <div className="flex items-center gap-3">
+                    <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-full bg-cloth-2 text-ink-2">
+                      <CreditCard className="h-4 w-4" aria-hidden="true" />
                     </span>
-                  </li>
-                );
-              })}
-            </ol>
+                    <div>
+                      <dt className="text-[11.5px] text-muted">Amount</dt>
+                      <dd className="flex items-center gap-2 text-[13.5px] font-medium text-ink">
+                        {formatPeso(order.total)}
+                        <span className={cn('text-[11.5px]', order.paid ? 'text-ready' : 'text-ticket')}>
+                          {order.paid ? 'Paid' : 'Pay on pickup'}
+                        </span>
+                      </dd>
+                    </div>
+                  </div>
+                  <div className="flex items-center gap-3">
+                    <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-full bg-cloth-2 text-ink-2">
+                      <Clock className="h-4 w-4" aria-hidden="true" />
+                    </span>
+                    <div>
+                      <dt className="text-[11.5px] text-muted">Dropped off</dt>
+                      <dd className="text-[13.5px] font-medium text-ink">
+                        {formatDate(order.createdAt, { hour: undefined, minute: undefined })}
+                      </dd>
+                    </div>
+                  </div>
+                </dl>
 
-            {/* Order Details */}
-            <div className="border-t border-slate-200 dark:border-slate-700 pt-4 space-y-2 text-sm">
-              <div className="flex justify-between">
-                <span className="flex items-center gap-2 text-slate-500 dark:text-slate-400">
-                  <Tag className="w-4 h-4" /> Service
-                </span>
-                <span className="font-medium">{getServiceLabel(order.serviceType)}</span>
+                <Button variant="outline" fullWidth onClick={handleClear} className="mt-5">
+                  Check another order
+                </Button>
               </div>
-              <div className="flex justify-between">
-                <span className="flex items-center gap-2 text-slate-500 dark:text-slate-400">
-                  <Weight className="w-4 h-4" /> Weight
-                </span>
-                <span className="font-medium">{order.weightKg} kg</span>
-              </div>
-              <div className="flex justify-between font-semibold">
-                <span className="flex items-center gap-2 text-slate-500 dark:text-slate-400">
-                  <CreditCard className="w-4 h-4" /> Amount
-                </span>
-                <span>
-                  {formatPeso(order.total)} {order.paid ? <Badge variant="success" className="ml-2">Paid</Badge> : <Badge variant="warning" className="ml-2">Pay on Pickup</Badge>}
-                </span>
-              </div>
-              <div className="flex justify-between">
-                <span className="flex items-center gap-2 text-slate-500 dark:text-slate-400">
-                  <Clock className="w-4 h-4" /> Date
-                </span>
-                <span className="font-medium">{formatDate(order.createdAt)}</span>
-              </div>
-            </div>
+            </Card>
+          )}
+        </div>
 
-            <Button variant="outline" onClick={handleClear} className="mt-4 w-full">
-              <ArrowLeft className="w-4 h-4 mr-1" />
-              Check Another Order
-            </Button>
-          </Card>
-        )}
+        <p className="mt-8 text-center text-[12px] text-muted">
+          Questions about a pickup? Bring the stub or the claim number and the shop can pull up the order.
+        </p>
       </div>
     </PublicLayout>
   );

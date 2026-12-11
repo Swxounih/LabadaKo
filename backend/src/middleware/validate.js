@@ -93,7 +93,7 @@ function validateClaimNo(paramName = 'claimNo') {
  * Middleware: Validate query parameters for order listing
  */
 function validateOrderFilters(req, res, next) {
-  const { status, q, page, limit } = req.query;
+  const { status, service, paid, rush, sort, page, limit } = req.query;
 
   // Validate status if provided
   if (status) {
@@ -101,6 +101,25 @@ function validateOrderFilters(req, res, next) {
     if (!validStatuses.includes(status)) {
       return next(badRequest(`Invalid status. Must be one of: ${validStatuses.join(', ')}`));
     }
+  }
+
+  if (service) {
+    const validServices = ['wash_only', 'wash_dry', 'wash_dry_fold', 'dry_clean', 'ironing'];
+    if (!validServices.includes(service)) {
+      return next(badRequest(`Invalid service. Must be one of: ${validServices.join(', ')}`));
+    }
+  }
+
+  if (paid !== undefined && !['paid', 'unpaid'].includes(paid)) {
+    return next(badRequest('paid must be "paid" or "unpaid"'));
+  }
+
+  if (rush !== undefined && !['1', '0', 'true', 'false'].includes(rush)) {
+    return next(badRequest('rush must be a boolean value'));
+  }
+
+  if (sort !== undefined && !['newest', 'oldest', 'total', 'waiting'].includes(sort)) {
+    return next(badRequest('sort must be newest, oldest, total or waiting'));
   }
 
   // Validate pagination

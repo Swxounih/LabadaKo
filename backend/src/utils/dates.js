@@ -37,6 +37,42 @@ function getLocalToday(offsetHours = DEFAULT_TZ_OFFSET_HOURS) {
 }
 
 /**
+ * Add whole days to an ISO calendar date (YYYY-MM-DD)
+ * @param {string} isoDate - Start date
+ * @param {number} days - Days to add (can be negative)
+ * @returns {string} Resulting date
+ */
+function addDays(isoDate, days) {
+  const [y, m, d] = isoDate.split('-').map(Number);
+  const stamp = Date.UTC(y, m - 1, d) + days * 24 * 60 * 60 * 1000;
+  return new Date(stamp).toISOString().slice(0, 10);
+}
+
+/**
+ * Whole days between two ISO calendar dates (b - a)
+ * @param {string} from - Start date
+ * @param {string} to - End date
+ * @returns {number} Day difference
+ */
+function daysApart(from, to) {
+  const [fy, fm, fd] = from.split('-').map(Number);
+  const [ty, tm, td] = to.split('-').map(Number);
+  return Math.round((Date.UTC(ty, tm - 1, td) - Date.UTC(fy, fm - 1, fd)) / 86400000);
+}
+
+/**
+ * Every date in an inclusive range
+ * @param {string} from - Start date
+ * @param {string} to - End date
+ * @returns {string[]} Dates in range
+ */
+function eachDay(from, to) {
+  const total = daysApart(from, to);
+  if (total < 0) return [];
+  return Array.from({ length: total + 1 }, (_, i) => addDays(from, i));
+}
+
+/**
  * Format date for display (Philippines locale)
  * @param {string|Date} date - Date to format
  * @returns {string} Formatted date string
@@ -70,6 +106,9 @@ module.exports = {
   daysBetween,
   toLocalDate,
   getLocalToday,
+  addDays,
+  daysApart,
+  eachDay,
   formatDisplayDate,
   formatShortDate,
 };
