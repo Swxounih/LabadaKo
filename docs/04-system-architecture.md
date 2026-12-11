@@ -4,8 +4,8 @@
 
 LabadaKo is a decoupled single-page application (SPA) and REST API backed by MySQL. In development, Vite serves the SPA on port 5173 and proxies `/api` to Express on port 3000. In production, Express can serve the built SPA from `frontend/dist` and expose the same API.
 
-**Implemented:** the React SPA, the Express layered API, MySQL access, reporting, and public tracking.
-**Planned:** authentication/authorization layers and any deployment automation.
+**Implemented:** the React SPA, the Express layered API, MySQL access (13-table v2 schema), reporting, public tracking, and session authentication with frontend route guards.
+**Planned:** authorization enforcement (403s), DB-driven pricing, routed payments, and any deployment automation. See [MVP-CHECKLIST.md](MVP-CHECKLIST.md) for the audited state.
 
 ```mermaid
 flowchart LR
@@ -25,7 +25,7 @@ flowchart LR
     V["Validation + Error middleware"]
   end
 
-  DB[("MySQL 8<br/>orders, status_history")]
+  DB[("MySQL 8<br/>schema_v2: 13 tables")]
 
   UI -->|"HTTP JSON"| Vite
   Vite -->|"/api/*"| R
@@ -39,15 +39,16 @@ flowchart LR
 
 ## 4.2 Frontend responsibilities
 
-| Responsibility | Implementation |
-|---|---|
-| Routing | `react-router-dom` in `frontend/src/App.jsx` |
-| Pages | Landing, Tracking (public); Dashboard, Orders, Reports (staff) |
-| Layout | `AppShell` with collapsible sidebar/topbar; `PublicLayout` for customers |
-| Data fetching | `useApi`, `useMutation`, and the typed API client in `services/api.js` |
-| Presentation | Tailwind CSS 4 theme tokens plus a reusable UI kit |
-| State | Local component state and URL search params; no global store |
-| Formatting | Peso, weight, dates, relative time, and status helpers |
+| Responsibility | Implementation                                                               |
+| -------------- | ---------------------------------------------------------------------------- |
+| Routing        | `react-router-dom` in `frontend/src/App.jsx`                             |
+| Pages          | Landing, Tracking, Login (public); Dashboard, Orders, Reports (staff)        |
+| Layout         | `AppShell` with collapsible sidebar/topbar; `PublicLayout` for customers |
+| Data fetching  | `useApi`, `useMutation`, and the typed API client in `services/api.js` |
+| Presentation   | Tailwind CSS 4 theme tokens plus a reusable UI kit                           |
+| State          | Local component state and URL search params; no global store (auth is per-component `useAuth()` calls, no shared context yet) |
+| Auth           | `RequireAuth` wrapper + `useAuth` hook (`/auth/me`); redirects to `/login`    |
+| Formatting     | Peso, weight, dates, relative time, and status helpers                       |
 
 The frontend never calculates authoritative totals. It requests a quote from the API and displays the returned breakdown. It also does not enforce business rules; it only prevents obvious empty submissions.
 
@@ -55,15 +56,15 @@ The frontend never calculates authoritative totals. It requests a quote from the
 
 The API follows a layered structure:
 
-| Layer | Location | Responsibility |
-|---|---|---|
-| Routes | `backend/src/routes` | Map HTTP verbs and paths to controllers |
-| Middleware | `backend/src/middleware` | JSON-body checks, parameter/filter validation, centralized errors |
-| Controllers | `backend/src/controllers` | Read request data, call services, choose HTTP status |
-| Services | `backend/src/services` | Business rules and orchestration; no SQL and no `req`/`res` |
-| Models | `backend/src/models` | Parameterized SQL and row-to-domain mapping |
-| Utilities | `backend/src/utils` | Pure pricing, status, and date functions |
-| Config | `backend/src/config/database.js` | MySQL connection pool and query helpers |
+| Layer       | Location                           | Responsibility                                                    |
+| ----------- | ---------------------------------- | ----------------------------------------------------------------- |
+| Routes      | `backend/src/routes`             | Map HTTP verbs and paths to controllers                           |
+| Middleware  | `backend/src/middleware`         | JSON-body checks, parameter/filter validation, centralized errors |
+| Controllers | `backend/src/controllers`        | Read request data, call services, choose HTTP status              |
+| Services    | `backend/src/services`           | Business rules and orchestration; no SQL and no `req`/`res`   |
+| Models      | `backend/src/models`             | Parameterized SQL and row-to-domain mapping                       |
+| Utilities   | `backend/src/utils`              | Pure pricing, status, and date functions                          |
+| Config      | `backend/src/config/database.js` | MySQL connection pool and query helpers                           |
 
 This separation lets pricing and status rules be tested without HTTP or a database.
 
@@ -74,7 +75,7 @@ This separation lets pricing and status rules be tested without HTTP or a databa
 - In development, Vite proxies `/api` to `http://localhost:3000`.
 - Errors are normalized to `{ "error": "message" }` with an HTTP status.
 - The API uses `GET` for reads, `POST` for creation/quotes, and `PATCH` for status/payment updates.
-- No cookies or authorization headers are currently sent because authentication is not implemented.
+- Staff requests carry the `labadako.sid` session cookie (`credentials: 'include'`); there are no authorization headers or tokens.
 
 ## 4.5 Database communication
 
@@ -87,9 +88,9 @@ This separation lets pricing and status rules be tested without HTTP or a databa
 
 ## 4.6 Authentication flow
 
-**Current state:** there is no authentication. Every API endpoint and every staff route is reachable directly. The CORS configuration allows credentials but nothing issues or checks them.
+**Current state:** authentication is implemented — bcrypt-verified login issuing an `express-session` cookie, `requireAuth` on the orders/reports routers, and frontend `RequireAuth` guards. See [07-authentication-authorization.md](07-authentication-authorization.md) for the implemented flow and the remaining gaps (no idle expiry, no login rate-limiting, in-memory sessions).
 
-**Proposed flow (PLANNED):**
+**Implemented flow:**
 
 ```mermaid
 sequenceDiagram
@@ -112,19 +113,19 @@ sequenceDiagram
   end
 ```
 
-The session strategy is still a decision. See [07-authentication-authorization.md](07-authentication-authorization.md) for the comparison and recommendation.
+The session strategy was decided and built as shown (server-side sessions; no JWT). Resolved decisions are recorded in [07-authentication-authorization.md](07-authentication-authorization.md) §7.12.
 
 ## 4.7 Authorization flow
 
-**Current state:** none.
+**Current state:** RBAC data model and middleware are implemented but **not enforced**. `roles`/`permissions`/`role_permissions` are seeded (OWNER = all, EMPLOYEE = operational subset) and `GET /api/auth/me` returns the user's permissions, but `requireRole`/`requirePermission` are applied to no route — any authenticated user reaches every staff endpoint.
 
-**Proposed design (PLANNED):** role-based access control with two initial roles, `OWNER` and `EMPLOYEE`. Middleware runs after authentication on every staff endpoint:
+**Intended design (pending enforcement):** role-based access control with `OWNER` and `EMPLOYEE`, middleware running after authentication on staff endpoints:
 
 ```text
 requireAuth → requireRole('OWNER') or requirePermission('orders:update_status') → controller
 ```
 
-Public routes (`/`, `/track`, `/api/track/:claimNo`, `/api/services`, `/api/quote`, `/api/change`, `/health`) remain unauthenticated. The permission matrix is proposed in [07-authentication-authorization.md](07-authentication-authorization.md).
+Public routes (`/`, `/track`, `/login`, `/api/track/:claimNo`, `/api/services`, `/api/quote`, `/api/change`, `/health`, `/api/auth/*`) remain unauthenticated. The seeded permission matrix and open decisions are in [07-authentication-authorization.md](07-authentication-authorization.md).
 
 ## 4.8 Folder structure (actual)
 
@@ -132,25 +133,35 @@ Public routes (`/`, `/track`, `/api/track/:claimNo`, `/api/services`, `/api/quot
 LabadaKo/
 ├── backend/
 │   ├── scripts/
-│   │   ├── init-db.js
+│   │   ├── init-db.js        (executes database/schema_v2.sql)
+│   │   ├── migrate-v2.js     (v1 → v2 data backfill for existing DBs)
 │   │   └── seed-db.js
 │   ├── src/
 │   │   ├── config/database.js
 │   │   ├── controllers/
+│   │   │   ├── authController.js
 │   │   │   ├── catalogController.js
 │   │   │   ├── orderController.js
 │   │   │   ├── reportController.js
 │   │   │   └── trackController.js
 │   │   ├── middleware/
+│   │   │   ├── auth.js       (requireAuth applied; requireRole/requirePermission defined, unused)
 │   │   │   ├── errorHandler.js
 │   │   │   └── validate.js
 │   │   ├── models/
+│   │   │   ├── AuditLog.js   (model only; nothing writes audit logs yet)
+│   │   │   ├── Customer.js   (model only; no routes/UI yet)
 │   │   │   ├── Order.js
-│   │   │   └── StatusHistory.js
+│   │   │   ├── Payment.js    (model exists; HTTP routes not registered)
+│   │   │   ├── Service.js
+│   │   │   ├── Settings.js   (model only; business_settings unused)
+│   │   │   ├── StatusHistory.js  (v1 orphan — superseded by Order.getOrderStatusHistory)
+│   │   │   └── User.js
 │   │   ├── routes/
-│   │   │   ├── index.js
+│   │   │   ├── index.js        (protectedRouter: requireAuth → orders, reports)
+│   │   │   ├── authRoutes.js
 │   │   │   ├── catalogRoutes.js
-│   │   │   ├── orderRoutes.js
+│   │   │   ├── orderRoutes.js  (note: payments routes missing)
 │   │   │   ├── reportRoutes.js
 │   │   │   └── trackRoutes.js
 │   │   ├── services/
@@ -165,17 +176,20 @@ LabadaKo/
 │   ├── .env.example
 │   └── package.json
 ├── database/
-│   ├── schema.sql
-│   └── seeds.sql
+│   ├── schema_v2.sql     (13 tables; executed by db:init)
+│   ├── seeds_v2.sql
+│   ├── schema.sql        (v1, reference only)
+│   └── seeds.sql         (v1, reference only)
 ├── frontend/
 │   ├── public/favicon.svg
+│   ├── tests/ (Playwright: auth-flow.spec.js, debug.spec.js)
 │   ├── src/
 │   │   ├── components/
 │   │   │   ├── layout/ (AppShell, Sidebar, Topbar, PublicLayout)
 │   │   │   ├── orders/ (ClaimStub, OrderDetailDrawer, OrderFilters, OrderIntakeDrawer, OrderTile)
 │   │   │   └── ui/ (Button, Card, Badge, Table, Drawer, etc.)
-│   │   ├── hooks/ (useApi, useMutation, useDebounce, useLocalStorage)
-│   │   ├── pages/ (Landing, Tracking, Dashboard, Orders, Reports)
+│   │   ├── hooks/ (useApi, useMutation, useDebounce, useLocalStorage, useAuth)
+│   │   ├── pages/ (Landing, Tracking, Login, Dashboard, Orders, Reports)
 │   │   ├── services/api.js
 │   │   ├── utils/ (dates, helpers, status)
 │   │   ├── App.jsx

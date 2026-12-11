@@ -2,11 +2,11 @@
 
 ## 11.1 Current state
 
-**Implemented:** local development setup, database init/seed scripts, a production build, and an Express mode that serves the built SPA.
+**Implemented:** local development setup, database init/seed/migrate scripts (v2, 13 tables), session authentication with route guards, an Express production mode that serves the built SPA, and a Playwright auth-flow suite.
 
-**Not implemented:** authentication, HTTPS termination, process management, database backups, monitoring, CI/CD, and any hosting configuration. The application should be treated as **local/staging only** until Phase 3 of [MVP-CHECKLIST.md](MVP-CHECKLIST.md) is complete.
+**Not implemented:** authorization enforcement (403), login/tracking rate limiting, idle-session expiry, HTTPS termination, process management, database backups, monitoring, CI/CD, and any hosting configuration. The application should be treated as **local/staging only** until the gaps in [07-authentication-authorization.md](07-authentication-authorization.md) §7.1 and the v2 regressions in [MVP-CHECKLIST.md](MVP-CHECKLIST.md) are closed.
 
-> **Do not expose this application to the public internet.** There is no login, no authorization, and no rate limiting. Anyone who can reach the API can create, read, and modify orders.
+> **Do not expose this application to the public internet.** Login now exists, but any authenticated employee can reach every staff endpoint (no permission enforcement), login attempts are unlimited, sessions live in memory, and order intake with add-ons currently fails. Anyone who can reach the API may still read/modify orders once logged in with guessed or shared credentials.
 
 ## 11.2 Prerequisites
 
@@ -28,10 +28,12 @@ npm run install:all
 Copy-Item backend/.env.example backend/.env
 # Edit backend/.env with your MySQL credentials
 
-# 3. Create the schema (runs database/schema.sql)
+# 3. Create the v2 schema with 13 tables (runs database/schema_v2.sql)
+#    Existing v1 database? Apply schema_v2.sql first, then:
+#    node backend/scripts/migrate-v2.js   (backfills from v1 columns; back up first)
 npm run db:init
 
-# 4. Optional: insert five sample orders (development only)
+# 4. Optional: seed dev data — roles/permissions, owner/staff users, catalog, sample orders
 npm run db:seed
 
 # 5. Start API and Vite dev server together
@@ -59,6 +61,7 @@ Vite proxies `/api` to `http://localhost:3000`, so the frontend needs no environ
 | `DB_NAME` | `labadako` | Database name |
 | `TZ_OFFSET_HOURS` | `8` | Shop timezone offset for daily reports and “today” |
 | `FRONTEND_URL` | `http://localhost:5173` | CORS origin allowed to call the API |
+| `SESSION_SECRET` | `dev-secret-change-in-production` | `express-session` signing secret — **must** be set to a long random value outside local dev; sessions are lost/forgeable with the default |
 
 ### Frontend environment variables
 
@@ -72,10 +75,11 @@ Never commit `backend/.env` or any real credentials. Only `backend/.env.example`
 
 | Script | Command | What it does |
 |---|---|---|
-| Init | `npm run db:init` | Executes `database/schema.sql`; creates the database, tables, and indexes |
-| Seed | `npm run db:seed` | Executes `database/seeds.sql`; inserts five sample orders |
+| Init | `npm run db:init` | Executes `database/schema_v2.sql`; creates the database and all 13 tables + indexes |
+| Seed | `npm run db:seed` | Executes `database/seeds_v2.sql`; RBAC matrix, default `owner`/`staff` users (`changeme123` — change!), catalog, sample orders |
+| Migrate v1→v2 | `node backend/scripts/migrate-v2.js` | Backfills v2 fields from an existing v1 database (run after `schema_v2.sql` exists on that DB; back up first) |
 
-Both scripts read the same environment variables as the API. `schema.sql` is written for fresh installs; there is **no migration tool**, so schema changes to an existing database require a reviewed `ALTER TABLE` script. See [05-database-design.md](05-database-design.md).
+Both scripts read the same environment variables as the API. There is still **no general migration framework** — future schema changes need a reviewed versioned script, not in-place edits to `schema_v2.sql` once real data exists. The v1 files `database/schema.sql`/`seeds.sql` are retained for reference only; nothing executes them. See [05-database-design.md](05-database-design.md) §5.12.
 
 ## 11.5 Production build (implemented locally)
 
@@ -84,6 +88,8 @@ npm run build
 ```
 
 This runs `vite build` in `frontend/` and writes static assets to `frontend/dist`.
+
+> ⚠️ The `frontend/dist` currently in the working tree was built **before** the v2 migration and does not contain the login/auth changes. Always rebuild (`npm run build`) before serving production mode, and verify `/login`, `/dashboard`, and `/orders` against the built assets — the stale dist will silently serve the old app.
 
 To serve the SPA and API from one Express process:
 
@@ -128,9 +134,10 @@ flowchart LR
 
 Before any public deployment:
 
-- [ ] Authentication and authorization implemented (`docs/07-authentication-authorization.md`)
-- [ ] All staff API endpoints require a session
-- [ ] HTTPS enabled; `Secure`, `HttpOnly`, `SameSite` cookies configured
+- [x] Authentication implemented — login/logout/session, bcrypt hashes, route guards (`docs/07-authentication-authorization.md`)
+- [ ] Authorization **enforced** — `requireRole`/`requirePermission` applied per route (403s); reports OWNER-only decided and enforced
+- [x] All staff API endpoints require a session (401 unauthenticated; catalog/quote/track/health public by design)
+- [ ] HTTPS enabled; `Secure`, `HttpOnly`, `SameSite` cookies configured (`Secure` already follows `NODE_ENV=production`)
 - [ ] `NODE_ENV=production` and error details hidden
 - [ ] `FRONTEND_URL` set to the real origin
 - [ ] MySQL uses a dedicated, least-privilege user
@@ -150,8 +157,9 @@ Before any public deployment:
 | Start (development) | `npm run dev` |
 | Start (production) | `NODE_ENV=production npm start` under PM2/systemd |
 | Check health | `curl http://<host>/health` |
-| Apply schema to a new DB | `npm run db:init` |
-| Seed development data | `npm run db:seed` (never on production data) |
+| Apply schema to a new DB | `npm run db:init` (v2, 13 tables) |
+| Migrate a v1 DB to v2 | Back up, apply `schema_v2.sql` (`db:init` on that DB), then `node backend/scripts/migrate-v2.js` |
+| Seed development data | `npm run db:seed` (never on production data; change seeded passwords immediately if ever shared) |
 | Rebuild frontend | `npm run build`, then restart or reload the static host |
 | Inspect API errors | Reverse-proxy access logs plus process stdout/stderr |
 | Back up database | `mysqldump --single-transaction labadako > labadako-YYYYMMDD.sql` |
@@ -159,13 +167,14 @@ Before any public deployment:
 
 ## 11.9 Known deployment risks
 
-1. **No authentication.** The largest blocker; see the warning at the top of this document.
-2. **No rate limiting.** Public tracking can be enumerated.
+1. **Authorization not enforced + no rate limiting.** Any logged-in employee reaches every staff endpoint; login can be brute-forced; public tracking can be enumerated. See [07-authentication-authorization.md](07-authentication-authorization.md) §7.1.
+2. **v2 functional regressions.** Intake with add-ons returns `400` (pricing still hardcoded, DB prices ignored), `/track` renders blank (layout mismatch), payments endpoints are unregistered. Fix before staging sign-off — see [MVP-CHECKLIST.md](MVP-CHECKLIST.md) Phases 1/2/8.
 3. **Timezone drift.** Daily reports depend on `TZ_OFFSET_HOURS=8`; claim prefixes use UTC. Set the server timezone deliberately and document it.
 4. **Claim-number race.** Concurrent inserts can collide; the unique index returns `409` rather than corrupting data, but retries are not automatic.
-5. **No transaction around status updates.** A failure between the order update and the history insert could leave an incomplete audit trail.
+5. **Partial atomicity.** Order creation is transactional, but status advances still write the order update and history insert separately — a failure between them could leave an incomplete audit trail.
 6. **Browser printing only.** No receipt-printer or PDF-download integration exists.
-7. **No automated backups or monitoring out of the box.**
+7. **No automated backups or monitoring out of the box.** Sessions are in-memory (restart = logout for everyone; single-instance only).
+8. **Stale artifacts in the tree.** `frontend/dist` (pre-v2 build), untracked `backend/cookies.txt`, `frontend/debug-login.png`, `frontend/test-results/` — rebuild dist for releases and gitignore/remove the artifacts; never commit cookies or screenshots with session data.
 
 ## 11.10 Rollback
 

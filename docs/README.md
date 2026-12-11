@@ -32,9 +32,9 @@ This directory is the single source of truth for how LabadaKo is designed, built
 ## Current snapshot
 
 - **Application state:** working single-shop POS for order intake, status updates, payment marking, reports, and public tracking.
-- **Data model:** two tables (`orders`, `status_history`). See [05-database-design.md](05-database-design.md).
-- **Security:** no authentication or authorization yet. This is the largest gap before production. See [07-authentication-authorization.md](07-authentication-authorization.md).
-- **Automated tests:** none. Manual smoke checks, ESLint, and a production build are the current quality gates. See [10-testing-documentation.md](10-testing-documentation.md).
+- **Data model:** normalized v2 with 13 tables (`database/schema_v2.sql`) — auth/RBAC, customers, catalog, orders, payments, settings, audit. Some tables are not yet wired to routes/UI (see [05-database-design.md](05-database-design.md) §5.1). See [05-database-design.md](05-database-design.md).
+- **Security:** session authentication is implemented (login guards staff pages/APIs), but authorization enforcement (403s), idle-session expiry, and login rate-limiting are still missing. See [07-authentication-authorization.md](07-authentication-authorization.md).
+- **Automated tests:** a Playwright auth-flow suite exists (last run passed 2026-12-11, with weak create-order assertions); no backend unit/API tests, no CI. ESLint and a (stale — rebuild needed) production build round out the gates. See [10-testing-documentation.md](10-testing-documentation.md).
 - **Progress:** computed in [MVP-CHECKLIST.md](MVP-CHECKLIST.md).
 
 ## Maintenance rules

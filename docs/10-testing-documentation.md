@@ -2,15 +2,17 @@
 
 ## 10.1 Current state
 
-**There is no automated test suite.** `backend/package.json` defines `"test": "echo \"No tests specified\" && exit 0"`, and the frontend has no test runner. Quality currently depends on:
+**Automated coverage is minimal and must not be overstated.** `backend/package.json` still defines `"test": "echo \"No tests specified\" && exit 0"` — there are **no backend unit or API tests**. The frontend has a Playwright suite (`frontend/tests/`, `@playwright/test`) covering the auth flow, but no unit/component runner. Quality currently rests on:
 
-- ESLint (`frontend`: 0 errors, 1 pre-existing `react-hooks/exhaustive-deps` warning in `hooks/useApi.js`).
-- A production build (`vite build`) that succeeds.
-- Manual API smoke checks with PowerShell/curl.
-- Manual browser QA at several viewport sizes and color schemes.
-- Manual print checks to PDF.
+- ESLint (`frontend`: 0 errors, 1 pre-existing `react-hooks/exhaustive-deps` warning in `hooks/useApi.js` — re-verified 2026-12-11 during the v2 audit).
+- A production build (`vite build`) — **stale**: the checked-in `frontend/dist` predates the v2 migration and must be rebuilt and re-verified.
+- Playwright (`frontend/tests/auth-flow.spec.js`, 6 tests: login page renders, owner/staff login, unauthenticated redirect, logout, create-order attempt). `test-results/.last-run.json` reported **passed** at 17:47 on 2026-12-11 — but treat the create-order test cautiously: it asserts the Orders heading is visible, which is true even if submit fails behind the drawer, and the full intake→ready→claimed→tracking lifecycle is **not** covered. `frontend/tests/debug.spec.js` is a diagnostic harness (dumps `#root` HTML), not a regression test.
+- Manual API smoke checks with PowerShell/curl (v1-era results are listed in §10.3; several no longer hold under v2 — e.g. quote-with-add-ons now returns `400`).
+- Manual browser QA at several viewport sizes and color schemes, and manual print checks (**v1-era; stale for v2**, re-run after fixes).
 
-This is not sufficient for a production release. The plan below defines what to add and in what order.
+> Lesson from the v2 migration: the Playwright suite *existed* but the white-screen and pricing regressions still shipped, because the suite didn't assert what mattered (page content on `/`, `/track`; quote-with-add-ons; order persistence). Passing ≠ covered. Tighten assertions before trusting green runs.
+
+This is not sufficient for a production release. The plan below defines what to add and in what order. Entry/exit criteria in §10.11 are unchanged.
 
 ## 10.2 Test levels
 
@@ -20,14 +22,14 @@ This is not sufficient for a production release. The plan below defines what to 
 | Unit | Pricing, change calculation, status transitions, date helpers | Vitest or node:test | PLANNED |
 | Integration (API) | Routes + services + models against a test database | Supertest + Vitest/Jest | PLANNED |
 | Component | Forms, filters, status badges, drawers | Vitest + React Testing Library | PLANNED |
-| End-to-end | Intake → status → payment → tracking | Playwright | PLANNED |
-| Manual / UAT | Shop workflow with real users | Checklist | PARTIALLY DONE (developer smoke only) |
+| End-to-end | Intake → status → payment → tracking | Playwright | PARTIALLY IMPLEMENTED (auth-flow suite exists and passed 2026-12-11; lifecycle/tracking not covered, create assertion weak) |
+| Manual / UAT | Shop workflow with real users | Checklist | PARTIALLY DONE (developer smoke only; v1-era, re-run for v2) |
 | Performance | Listing and report queries at realistic volume | k6 / autocannon | PLANNED |
-| Security | Auth, authorization, input handling, rate limits | Manual + automated | PLANNED (auth does not exist) |
+| Security | Auth, authorization, input handling, rate limits | Manual + automated | PARTIALLY IMPLEMENTED (auth flows covered by Playwright; 403 enforcement, expiry, and rate-limit tests still needed — features themselves incomplete) |
 
 ## 10.3 What has been verified manually
 
-The following checks were performed during development, but they are not codified as tests:
+The following checks were performed during development (v1-era), but they are not codified as tests. **Several no longer hold under v2** — notably filters (`service` param), quote-with-add-ons pricing, and `Landing`/`Tracking` rendering — and must be re-run after the Phase 1/8 fixes in [MVP-CHECKLIST.md](MVP-CHECKLIST.md):
 
 - `GET /api/services`, `/api/quote`, `/api/change` return expected pricing.
 - Order listing returns counts and pagination; filters (`status`, `service`, `paid`, `rush`, `sort`) behave correctly.
@@ -72,7 +74,7 @@ Priority order:
 
 ## 10.5 Proposed integration/API tests
 
-Use a dedicated MySQL database (for example `labadako_test`) created from `database/schema.sql` and truncated between tests.
+Use a dedicated MySQL database (for example `labadako_test`) created from `database/schema_v2.sql` and truncated between tests (seed with `database/seeds_v2.sql` for RBAC/catalog fixtures).
 
 | Area | Cases |
 |---|---|
@@ -86,21 +88,23 @@ Use a dedicated MySQL database (for example `labadako_test`) created from `datab
 
 Recommendation: use `node:test` with Supertest if avoiding new frameworks, or Vitest for a single frontend/backend toolchain. Pin a test database name so development data is never touched.
 
-## 10.6 Authentication and authorization tests (PLANNED)
+## 10.6 Authentication and authorization tests (PARTIALLY IMPLEMENTED)
 
-These cannot be written until authentication exists.
+Authentication now exists, and Playwright's `auth-flow.spec.js` covers: login page renders, owner/staff login reaches `/dashboard` and `/orders`, unauthenticated `/orders` redirects to `/login`, logout returns to `/login`. Still to add (several test features that don't exist yet — write the test with the fix):
 
-- Login succeeds with valid credentials; fails generically otherwise.
-- Password hash is never returned by any endpoint.
-- Logout invalidates the session; the old cookie cannot access protected routes.
-- Idle and absolute expiry work.
-- Deactivated users cannot log in and existing sessions are revoked.
-- Employee receives `403` on owner-only endpoints.
-- Unauthenticated requests to staff endpoints receive `401`.
-- Frontend redirects to `/login` and returns to the intended page after login.
-- Role-based UI hides actions the API would reject.
+- Login fails generically with wrong credentials; deactivated user cannot log in and existing sessions are revoked (Playwright + API).
+- Password hash is never returned by any endpoint (API assertion on login/`/me` payloads).
+- Logout invalidates the session; the old cookie cannot access protected routes (API; also catches the `connect.sid` clear-cookie bug).
+- Idle expiry works (feature missing) and absolute expiry works if/when implemented.
+- Employee receives `403` on owner-only endpoints (feature missing — enforcement not applied).
+- Unauthenticated requests to staff endpoints receive `401` (live-verified manually for `/api/orders`; codify it).
+- Frontend redirects to `/login` **and returns to the intended page** after login (partially covered; returning-destination untested).
+- Role-based UI hides actions the API would reject (no permission-gated UI yet).
+- Login rate-limiting rejects brute-force attempts (feature missing).
 
 ## 10.7 Functional test scenarios
+
+> Expected peso amounts below use the **v1 hardcoded rates**. Under v2 they must be re-based on DB catalog prices once pricing is DB-driven (seeded DB currently: `wash_only` 50, `wash_dry` 70, `wash_dry_fold` 90, `dry_clean` 150, `ironing` 40; `fabric_conditioner` 20).
 
 | ID | Scenario | Expected |
 |---|---|---|
@@ -149,7 +153,7 @@ curl -s http://localhost:3000/api/quote \
   -d '{"weightKg":2,"serviceType":"wash_only","rush":false,"addons":["fabric_conditioner"]}'
 ```
 
-Expected: `billableKg = 3`, `base = 90`, `addonTotal = 15`, `total = 105`.
+Expected **after the pricing fix** (DB-driven rates): `billableKg = 3`, `base` from the DB `wash_only` rate, `addonTotal` from the DB add-on price. **Current behavior (2026-12-11, known defect):** any add-on in the request fails — string codes return `400` (bind-parameter error) and addon objects return `400 Unknown add-on: [object Object]`; only add-on-free quotes succeed, at hardcoded rates.
 
 ```bash
 curl -s "http://localhost:3000/api/track/LS-20261211-0001"
@@ -184,4 +188,4 @@ Conduct UAT with a shop owner and one employee on a staging copy:
 
 ## 10.12 Recommended next testing task
 
-Add a pricing unit-test file and a status-transition unit-test file first. They are pure functions, fast to test, and protect the two rules most likely to cause money or workflow errors.
+Add a pricing unit-test file and a status-transition unit-test file first. They are pure functions, fast to test, and protect the two rules most likely to cause money or workflow errors. Pricing tests must cover the **DB-driven** calculator once it lands (rates/min-kg/add-ons from catalog rows, percent-type add-ons, unknown codes) and would have caught the current add-on-object regression. In parallel, strengthen the Playwright create-order test to assert persistence (new claim number appears in the list / detail drawer opens with the created order), and add a `/track` rendering assertion — both gaps let v2 regressions pass a green run.
