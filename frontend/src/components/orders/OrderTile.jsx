@@ -88,7 +88,7 @@ export function OrderTile({ order, onOpen, onAdvance, onPay, busy = false }) {
               disabled={busy}
               className="rounded-field px-2 py-1 text-[12px] font-medium text-ticket transition-colors hover:bg-ticket-soft disabled:opacity-50"
             >
-              Mark paid
+              Record payment
             </button>
           ) : (
             <span className="px-2 text-[12px] text-muted">Settled</span>

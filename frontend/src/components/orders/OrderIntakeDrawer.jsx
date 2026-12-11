@@ -100,6 +100,7 @@ export function OrderIntakeDrawer({ open, onClose, onCreated }) {
     !form.paid ||
     (Number.isFinite(upfrontTenderedNum) &&
       upfrontTenderedNum > 0 &&
+      (!quote || upfrontTenderedNum >= quote.total) &&
       (upfrontMethod === 'cash' || !!upfrontReference.trim()));
   const upfrontChange =
     form.paid && quote && upfrontTendered.trim() !== '' && Number.isFinite(upfrontTenderedNum)
@@ -266,11 +267,13 @@ export function OrderIntakeDrawer({ open, onClose, onCreated }) {
       nextErrors.serviceId = 'Select a service.';
     }
 
-    // Upfront payment: amount received is required (partial upfront is allowed;
-    // tendered below the total records a partial payment, excess becomes change)
+    // Upfront payment: amount received is required and must cover the total
+    // (no partial upfront payments; excess tendered becomes change)
     if (form.paid) {
       if (!upfrontTendered.trim() || !Number.isFinite(upfrontTenderedNum) || upfrontTenderedNum <= 0) {
         nextErrors.upfrontTendered = 'Enter the amount received from the customer.';
+      } else if (quote && upfrontTenderedNum < quote.total) {
+        nextErrors.upfrontTendered = `Amount received is short by ${formatPeso(quote.total - upfrontTenderedNum)} — it must cover the total.`;
       }
       if (upfrontMethod !== 'cash' && !upfrontReference.trim()) {
         nextErrors.upfrontReference = 'Reference is required for non-cash payments.';
@@ -686,13 +689,13 @@ export function OrderIntakeDrawer({ open, onClose, onCreated }) {
                 <p
                   className={cn(
                     'text-[12.5px] font-medium',
-                    upfrontChange >= 0 ? 'text-ready' : 'text-ink-2'
+                    upfrontChange >= 0 ? 'text-ready' : 'text-danger'
                   )}
                   role="status"
                 >
                   {upfrontChange >= 0
                     ? `Change to customer: ${formatPeso(upfrontChange)}`
-                    : `Partial upfront payment — remaining balance ${formatPeso(-upfrontChange)}.`}
+                    : `Short ${formatPeso(-upfrontChange)} — amount received must cover the total.`}
                 </p>
               )}
             </div>

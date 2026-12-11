@@ -1,4 +1,5 @@
 import { createPortal } from 'react-dom';
+import QRCode from 'react-qr-code';
 import { LogoMark } from '../ui';
 import {
   formatDate,
@@ -37,7 +38,17 @@ export function ClaimStub({ order, className = '' }) {
         <span className="text-[11px] text-muted">Claim stub</span>
       </div>
 
-      <p className="mt-4 font-mono text-[23px] font-medium tracking-wide text-ink">{order.claimNo}</p>
+      <div className="mt-4 flex items-start justify-between gap-4">
+        <p className="font-mono text-[23px] font-medium tracking-wide text-ink">{order.claimNo}</p>
+        <div className="shrink-0 rounded-field border border-line bg-white p-1.5" aria-hidden="true">
+          <QRCode
+            value={`${window.location.origin}/track?c=${order.claimNo}`}
+            size={64}
+            bgColor="#FFFFFF"
+            fgColor="#0B1220"
+          />
+        </div>
+      </div>
 
       <dl className="mt-4 space-y-1.5 text-[12.5px]">
         <div className="flex justify-between gap-4">

@@ -1,11 +1,12 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { useSearchParams } from 'react-router-dom';
-import { ClipboardList, Plus, Search, X } from 'lucide-react';
+import { ClipboardList, Plus, ScanLine, Search, X } from 'lucide-react';
 import { catalogApi, ordersApi } from '../services/api';
 import { useApi } from '../hooks';
 import { useAuth } from '../hooks/useAuth';
 import { Button, EmptyState, PageHeader, Skeleton } from '../components/ui';
 import { OrderDetailDrawer, OrderFilters, OrderIntakeDrawer, OrderTile } from '../components/orders';
+import { ScanClaimModal } from '../components/orders/ScanClaimModal';
 import { cn, getNextStatus } from '../utils';
 
 const FALLBACK_SERVICES = [
@@ -29,6 +30,7 @@ export function Orders() {
   const [selected, setSelected] = useState(null);
   const [busyId, setBusyId] = useState(null);
   const [error, setError] = useState(null);
+  const [scanOpen, setScanOpen] = useState(false);
 
   const q = searchParams.get('q') || '';
   const status = searchParams.get('status') || '';
@@ -142,7 +144,29 @@ export function Orders() {
     runTileAction(order, () => ordersApi.updateStatus(order.id, next, user?.id));
   };
 
-  const handlePay = (order) => runTileAction(order, () => ordersApi.markPaid(order.id));
+  // Tile pay opens the drawer, where payment is recorded properly
+  // (the legacy flag-only PATCH /pay endpoint is no longer used by the UI)
+  const handlePay = (order) => setSelected(order);
+
+  // QR scan landed: open the scanned order directly when found,
+  // otherwise fall back to the filtered list for that claim number
+  const handleScan = useCallback(
+    async (claimNo) => {
+      setScanOpen(false);
+      try {
+        const data = await ordersApi.list({ q: claimNo, limit: 1 });
+        const found = data?.orders?.[0];
+        if (found) {
+          setSelected(found);
+        } else {
+          updateParams({ q: claimNo });
+        }
+      } catch {
+        updateParams({ q: claimNo });
+      }
+    },
+    [updateParams]
+  );
 
   const handleCreated = (order) => {
     setSelected(order);
@@ -191,6 +215,11 @@ export function Orders() {
               </button>
             )}
           </div>
+
+          <Button variant="secondary" size="sm" onClick={() => setScanOpen(true)} className="shrink-0">
+            <ScanLine className="h-4 w-4" aria-hidden="true" />
+            <span className="hidden sm:inline">Scan</span>
+          </Button>
 
           <p className="text-[12.5px] text-muted sm:ml-auto" role="status" aria-live="polite">
             {loading
@@ -325,6 +354,10 @@ export function Orders() {
         onClose={closeDetail}
         onChanged={handleChanged}
       />
+
+      {scanOpen && (
+        <ScanClaimModal open={scanOpen} onClose={() => setScanOpen(false)} onScan={handleScan} />
+      )}
     </div>
   );
 }

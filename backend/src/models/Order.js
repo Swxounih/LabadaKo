@@ -151,7 +151,11 @@ async function createOrder(orderData) {
   let initialPaymentRow = null;
   if (initialPayment) {
     const tendered = round2(Number(initialPayment.tenderedAmount));
-    const applied = Math.min(tendered, price.total);
+    if (tendered < price.total) {
+      // No partial upfront payments: tendered must cover the total (excess = change)
+      throw badRequest('Amount received must cover the order total for upfront payment');
+    }
+    const applied = price.total;
     initialPaymentRow = {
       amount: applied,
       tenderedAmount: tendered,
@@ -463,7 +467,9 @@ async function updateStatus(id, status, changedBy) {
     sql += ', ready_at = ?';
     params.push(now);
   } else if (status === 'claimed') {
-    sql += ', claimed_at = ?, paid = 1';
+    // paid is derived from recorded payments only (pay-before-release gate
+    // in orderService); claiming no longer fabricates a paid flag.
+    sql += ', claimed_at = ?';
     params.push(now);
   }
 

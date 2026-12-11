@@ -160,6 +160,17 @@ function createOrderService() {
         throw badRequest(`Cannot change status from ${order.status} to ${status}`);
       }
 
+      // Pay-before-release: an order can only be claimed once fully paid.
+      // Coverage comes from recorded payments; the legacy paid flag is
+      // grandfathered for orders flagged before payments were recorded.
+      if (status === 'claimed' && !order.paid) {
+        const payments = await Order.getOrderPayments(id);
+        const paidAmount = payments.reduce((sum, p) => sum + (Number(p.amount) || 0), 0);
+        if (paidAmount < Number(order.total) - 0.005) {
+          throw badRequest('Record the full payment before claiming this order');
+        }
+      }
+
       const updatedOrder = await Order.updateStatus(id, status, changedBy);
       return withDetails(updatedOrder);
     },
@@ -193,6 +204,9 @@ function createOrderService() {
       const remaining = round2(Number(order.total) - paidSoFar);
       if (appliedAmount > remaining) {
         throw badRequest('Payment exceeds the remaining balance');
+      }
+      if (appliedAmount < remaining) {
+        throw badRequest('Payment must settle the remaining balance in full (no partial payments)');
       }
 
       // Cash tendered must cover the applied amount; non-cash is exact by definition
