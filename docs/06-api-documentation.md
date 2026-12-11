@@ -47,11 +47,13 @@ Validation failures are produced by `backend/src/middleware/validate.js`. Unexpe
 | POST | `/api/orders` | Create order | Authenticated |
 | GET | `/api/orders/stats` | Dashboard statistics | Authenticated |
 | GET | `/api/orders/:id` | Order detail with history + add-ons | Authenticated |
+| GET | `/api/orders/:id/events` | Live order updates (SSE `order-status` events) | Authenticated |
 | PATCH | `/api/orders/:id/status` | Advance status (requires `changedBy`) | Authenticated |
 | PATCH | `/api/orders/:id/pay` | Mark fully paid (legacy; no payment row) | Authenticated |
 | POST/GET | `/api/orders/:id/payments` | Record/list payments | Authenticated |
 | GET/POST/PATCH | `/api/customers`, `/api/employees`, `/api/services` (admin), `/api/settings` | Management modules (see §6.9) | Authenticated; employees/settings **OWNER only (403)** |
 | GET | `/api/track/:claimNo` | Public order lookup | Public |
+| GET | `/api/track/:claimNo/events` | Live public status updates (SSE `order-status` events) | Public |
 | GET | `/api/reports/unclaimed` | Ready-but-unclaimed orders | Authenticated (OWNER intended, unenforced) |
 | GET | `/api/reports/daily` | Daily sales report | Authenticated (OWNER intended, unenforced) |
 | GET | `/api/reports/range` | Date-range sales report | Authenticated (OWNER intended, unenforced) |
@@ -357,6 +359,8 @@ Format: `LS-YYYYMMDD-NNNN` (case-insensitive, normalized to uppercase).
 ```
 
 Privacy: only the first word of the customer name is returned; phone, notes, and the order’s own `id` are omitted. `serviceType` is returned as a display label. Malformed format → `400`; unknown claim → `404` with `"No order found for that claim stub number"`.
+
+**Live updates (SSE):** `GET /api/track/:claimNo/events` streams the same public fields as `order-status` events (initial snapshot, then status/payment changes; 25s heartbeat). The tracking page subscribes after a successful lookup until the order is claimed. Staff equivalent: `GET /api/orders/:id/events` (authenticated, full order payload) used by the order drawer. Both are in-memory/single-process fan-out (`backend/src/realtime/orderEvents.js`) — matching the existing in-memory session constraint.
 
 > Resolved: v2 history entries originally exposed staff `changedBy {id, username, fullName}` to anonymous callers; `trackController` now maps public history to `{status, changedAt}` only (live-verified). Keep it that way (FR-092).
 

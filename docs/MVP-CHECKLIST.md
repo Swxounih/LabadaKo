@@ -118,7 +118,7 @@
 ## Phase 8 — Public website and tracking
 
 - [X] Describe the shop and list services with prices — `pages/Landing.jsx` (note: prices still hardcoded in the page and diverge from DB)
-- [X] Look up an order by claim number without logging in — `GET /api/track/:claimNo`
+- [X] Look up an order by claim number without logging in — `GET /api/track/:claimNo` (live status via SSE on the tracking page and order drawer)
 - [X] Return only safe fields (first name, service label, weight, total, paid, status, timestamps, history) — staff `changedBy` now stripped from public history (live-verified)
 - [X] Reject malformed claim numbers with `400` and unknown claims with `404`
 - [X] Show a four-step progress indicator with status messages — `pages/Tracking.jsx` blank-page bug fixed (removed the redundant shared-layout wrapper; App-level outlet layout renders it)
