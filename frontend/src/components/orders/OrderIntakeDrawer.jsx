@@ -187,13 +187,6 @@ export function OrderIntakeDrawer({ open, onClose, onCreated }) {
     if (errors.paymentType) setErrors((prev) => ({ ...prev, paymentType: null }));
   };
 
-  // Editing any upfront field implies Paid upfront (fields stay visible and
-  // usable before a payment type is chosen; disabled only for Pay on pickup)
-  const handleUpfrontChange = (name, value) => {
-    if (form.paid !== true) selectPaymentType(true);
-    setField(name, value);
-  };
-
   const toggleAddon = (addonId) => {
     setForm((prev) => ({
       ...prev,
@@ -707,16 +700,8 @@ export function OrderIntakeDrawer({ open, onClose, onCreated }) {
           </p>
         )}
 
-          <fieldset
-            disabled={form.paid === false}
-            className={cn(
-              'mt-2 grid gap-3 rounded-panel border px-4 py-3.5',
-              form.paid === true
-                ? 'border-brand-line bg-brand-soft/50'
-                : 'border-dashed border-line bg-cloth-2/50',
-              form.paid === false && 'opacity-60'
-            )}
-          >
+          {form.paid && (
+            <div className="mt-2 grid gap-3 rounded-panel border border-brand-line bg-brand-soft/50 px-4 py-3.5">
               <div className="grid gap-3 sm:grid-cols-2">
                 <Input
                   label={upfrontMethod === 'cash' ? 'Cash received from customer' : 'Amount received'}
@@ -724,23 +709,17 @@ export function OrderIntakeDrawer({ open, onClose, onCreated }) {
                   type="number"
                   inputMode="decimal"
                   value={upfrontTendered}
-                  onChange={(event) => handleUpfrontChange('upfrontTendered', event.target.value)}
+                  onChange={(event) => setField('upfrontTendered', event.target.value)}
                   error={errors.upfrontTendered}
                   placeholder={quote ? formatPeso(quote.total) : '0.00'}
-                  helperText={
-                    form.paid === false
-                      ? 'Payment will be collected on pickup.'
-                      : form.paid === null
-                        ? 'Entering an amount selects Paid upfront.'
-                        : 'Cash handed over by the customer.'
-                  }
+                  helperText="Cash handed over by the customer."
                   required
                 />
                 <Select
                   label="Payment method"
                   name="upfrontMethod"
                   value={upfrontMethod}
-                  onChange={(event) => handleUpfrontChange('upfrontMethod', event.target.value)}
+                  onChange={(event) => setField('upfrontMethod', event.target.value)}
                   options={[
                     { value: 'cash', label: 'Cash' },
                     { value: 'ewallet', label: 'E-wallet' },
@@ -754,7 +733,7 @@ export function OrderIntakeDrawer({ open, onClose, onCreated }) {
                 label={upfrontMethod === 'cash' ? 'Reference number (optional)' : 'Reference number'}
                 name="upfrontReference"
                 value={upfrontReference}
-                onChange={(event) => handleUpfrontChange('upfrontReference', event.target.value)}
+                onChange={(event) => setField('upfrontReference', event.target.value)}
                 error={errors.upfrontReference}
                 placeholder="Transaction / auth code"
                 required={upfrontMethod !== 'cash'}
@@ -772,7 +751,8 @@ export function OrderIntakeDrawer({ open, onClose, onCreated }) {
                     : `Short ${formatPeso(-upfrontChange)} — amount received must cover the total.`}
                 </p>
               )}
-          </fieldset>
+            </div>
+          )}
         </section>
 
         {/* Price Breakdown: directly after the pricing inputs */}
