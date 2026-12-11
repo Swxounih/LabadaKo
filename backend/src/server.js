@@ -16,6 +16,15 @@ const PORT = process.env.PORT || 3000;
 const FRONTEND_URL = process.env.FRONTEND_URL || 'http://localhost:5173';
 const SESSION_SECRET = process.env.SESSION_SECRET || 'dev-secret-change-in-production';
 
+// In production the default secret would make sessions forgeable — refuse to boot.
+if (
+  process.env.NODE_ENV === 'production' &&
+  (SESSION_SECRET === 'dev-secret-change-in-production' || SESSION_SECRET.length < 32)
+) {
+  console.error('SESSION_SECRET must be set to a random value of at least 32 characters in production.');
+  process.exit(1);
+}
+
 /**
  * Create and configure Express application
  * @returns {Promise<express.Application>}
@@ -49,8 +58,9 @@ async function createApp() {
     },
   }));
 
-  // Trust proxy for accurate IP addresses behind reverse proxy
-  app.set('trust proxy', true);
+  // Trust the single reverse-proxy hop (Railway) so req.ip — used by rate
+  // limiting — is the real client, without trusting spoofable headers beyond it.
+  app.set('trust proxy', 1);
 
   // API routes
   app.use('/api', createApiRouter());
@@ -71,7 +81,8 @@ async function createApp() {
     app.use(express.static(frontendPath));
 
     // SPA fallback - serve index.html for non-API routes
-    app.get('*', (req, res, next) => {
+    // Express 5 (path-to-regexp v8) requires a named wildcard: '/*splat', not '*'.
+    app.get('/*splat', (req, res, next) => {
       if (req.path.startsWith('/api')) {
         return next();
       }

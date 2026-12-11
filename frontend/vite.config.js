@@ -17,6 +17,7 @@ export default defineConfig({
   },
   build: {
     outDir: 'dist',
-    sourcemap: true,
+    // No sourcemaps in production builds: smaller artifacts, no source exposure.
+    sourcemap: false,
   },
 })

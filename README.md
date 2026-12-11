@@ -2,7 +2,7 @@
 
 LabadaKo is a web-based laundry shop management and point-of-sale (POS) system. It replaces a paper logbook with a shared order desk: take in a bag of laundry, weigh it, price it, print a claim stub, move it through washing and pickup, and let customers check the status with their claim number.
 
-> **Status: In development (v2 migration + management modules + fix waves, 2026-12-11).** A normalized 13-table schema, session login with OWNER-enforced routes, management pages (Customers, Employees, Services, Settings), DB-driven pricing, and end-to-end payment recording (partial/full, overpay-protected) are implemented and live-verified. Remaining gaps: reports still derive collections from the `paid` flag, no receipts/refunds, landing-page prices/shop info are hardcoded, and session hardening (idle expiry, rate limits) is pending. See [docs/MVP-CHECKLIST.md](docs/MVP-CHECKLIST.md) (77/102, audited) for the live progress tracker and [docs/README.md](docs/README.md) for the full documentation index.
+> **Status: In development (v2 migration + management modules + fix waves, 2026-12-11).** A normalized 13-table schema, session login with OWNER-enforced routes, management pages (Customers, Employees, Services, Settings), DB-driven pricing, and end-to-end payment recording (partial/full, overpay-protected) are implemented and live-verified. Remaining gaps: reports still derive collections from the `paid` flag, no receipts/refunds, landing-page prices/shop info are hardcoded, and session hardening (idle expiry) is pending; login/tracking rate limiting and the Railway deployment configuration are implemented. See [docs/MVP-CHECKLIST.md](docs/MVP-CHECKLIST.md) (77/102, audited) for the live progress tracker and [docs/README.md](docs/README.md) for the full documentation index.
 
 ## Implemented features
 
@@ -30,7 +30,7 @@ LabadaKo is a web-based laundry shop management and point-of-sale (POS) system. 
 | Backend | Node.js, Express 5, mysql2/promise, dotenv, cors | Implemented |
 | Database | MySQL 8 (utf8mb4), no ORM | Implemented |
 | Tests | Backend pricing unit tests (10 passing, `node --test`); Playwright auth-flow suite (last run passed 2026-12-11, weak create assertions); ESLint (0 errors, 1 warning); production build verified | Partial |
-| Auth | Session-cookie login, bcryptjs hashes, `OWNER`/`EMPLOYEE` roles + permission matrix; guards on staff pages/APIs; OWNER-only enforcement on employees/settings | Implemented (reports role decision, idle expiry, login rate-limiting still missing) |
+| Auth | Session-cookie login, bcryptjs hashes, `OWNER`/`EMPLOYEE` roles + permission matrix; guards on staff pages/APIs; OWNER-only enforcement on employees/settings | Implemented (reports role decision and idle expiry still missing; login/tracking rate-limited) |
 
 ## Project structure
 
@@ -138,7 +138,7 @@ Start at [docs/README.md](docs/README.md). Key references:
 
 ## Current limitations
 
-- **Authorization is only partially enforced.** Employees/settings are OWNER-only (`403`), but reports are open to any authenticated user (role decision pending) and `requirePermission` is unapplied. No login rate-limiting, no idle-session expiry, in-memory sessions. Close these before any public deployment.
+- **Authorization is only partially enforced.** Employees/settings are OWNER-only (`403`), but reports are open to any authenticated user (role decision pending) and `requirePermission` is unapplied. Login/tracking rate limiting is in place; still no idle-session expiry, in-memory sessions. Close these before any public deployment.
 - **Reporting still derives “collected” from the `paid` flag.** Payments are recorded with timestamps (partial/full, overpay-protected), but reports/dashboard don't yet attribute collections by payment date.
 - **No payment receipts or refunds.** Recording exists end-to-end; the claim stub is not a transaction receipt.
 - **Public site lags the data.** Landing prices are hardcoded (can drift from DB catalog prices) and shop address/hours/contact — though maintainable in Settings — are not displayed publicly. Duplicate-customer detection is phone-exact only.

@@ -4,9 +4,9 @@
 
 **Implemented:** local development setup, database init/seed/migrate scripts (v2, 13 tables), session authentication with route guards, an Express production mode that serves the built SPA, and a Playwright auth-flow suite.
 
-**Not implemented:** full authorization enforcement (reports role decision pending; OWNER-only routes for employees/settings *are* enforced), login/tracking rate limiting, idle-session expiry, HTTPS termination, process management, database backups, monitoring, CI/CD, and any hosting configuration. The application should be treated as **local/staging only** until the gaps in [07-authentication-authorization.md](07-authentication-authorization.md) §7.1 are closed.
+**Not implemented:** full authorization enforcement (reports role decision pending; OWNER-only routes for employees/settings *are* enforced), idle-session expiry, database backups, monitoring, and CI/CD. Login/tracking rate limiting and the production container/Railway configuration **are** implemented (see §11.5). The application should be treated as **local/staging only** until the gaps in [07-authentication-authorization.md](07-authentication-authorization.md) §7.1 are closed.
 
-> **Do not expose this application to the public internet.** Login and OWNER-route enforcement exist, but reports are open to any authenticated user, login attempts are unlimited, and sessions live in memory. Anyone who can reach the API may still read/modify orders once logged in with guessed or shared credentials.
+> **Do not expose this application to the public internet without understanding the remaining risks.** Login and OWNER-route enforcement exist and login/tracking are rate-limited, but reports are open to any authenticated user and sessions live in memory. Anyone who can reach the API may still read/modify orders once logged in with guessed or shared credentials.
 
 ## 11.2 Prerequisites
 
@@ -106,6 +106,27 @@ When `NODE_ENV=production`, Express:
 
 Set `FRONTEND_URL` to the real public origin in production so CORS matches the browser’s `Origin`.
 
+The server **refuses to boot** in production if `SESSION_SECRET` is unset, the dev default, or shorter than 32 characters.
+
+### Railway deployment (implemented configuration)
+
+The repo root contains `Dockerfile`, `.dockerignore`, `railway.json`, and a `docker-compose.yml` that reproduces the same topology locally for rehearsal (Railway ignores the compose file). Railway runs **two services in one project**:
+
+| Service | Configuration |
+|---|---|
+| App | Built from the root `Dockerfile` (repo root directory `/`); `railway.json` sets healthcheck `/health` and restart-on-failure. Railway injects `PORT`; Railway's edge terminates HTTPS and forwards `X-Forwarded-Proto: https`, which (with `trust proxy` set) makes production `Secure` session cookies work. |
+| MySQL | Deploy the **`mysql:8` image** as a service (not the one-click managed template — that starts on Hobby and doesn't survive the Trial→Free downgrade). Attach a **volume at `/var/lib/mysql` before first boot**. Env: `MYSQL_ROOT_PASSWORD`, `MYSQL_DATABASE=labadako`, `MYSQL_USER=labadako_app`, `MYSQL_PASSWORD`. Light tuning for small instances: `--innodb-buffer-pool-size=128M --performance-schema=OFF --disable-log-bin`. |
+
+App env vars: `NODE_ENV=production`, `SESSION_SECRET` (32+ random chars), `DB_HOST` = the MySQL service's private hostname (`…railway.internal`), `DB_PORT=3306`, `DB_USER`, `DB_PASSWORD`, `DB_NAME=labadako`, `TZ_OFFSET_HOURS=8`, and `FRONTEND_URL=https://<generated domain>` (set after generating the domain, then redeploy).
+
+**One-time database init:** for the first deploy only, override the app start command to `node backend/scripts/init-db.js && node backend/scripts/seed-db.js && node backend/src/server.js`, then revert to the Dockerfile default. Both scripts are idempotent (`IF NOT EXISTS` / `INSERT IGNORE`) and work as the least-privilege `labadako_app` user. Afterwards, **change the seeded passwords** (`owner`/`staff`, `changeme123`) immediately — the self-service password change on `PATCH /api/auth/me` / `POST /api/auth/change-password` covers this.
+
+**Plan constraints:** the Free Trial ($5 credit/30 days) and Free plan ($5/mo usage credits) sleep services after 5–10 minutes idle (killing in-memory sessions and slowing the first request after idle — verify the wake sequence in smoke tests), cap volumes at 500 MB, and meter memory/CPU against the credits. Hobby ($5/mo) is always-on and is the fallback if credits or sleep become a problem. Monitor usage in the first week.
+
+**Backups on Railway:** enable the MySQL service's public TCP proxy only during the backup window, run `mysqldump` from a workstation to an off-host copy, then disable the proxy. Before any schema change, take a dump; rollback is the previous Railway deployment plus the last dump.
+
+Local rehearsal (verified 2026-12-12): `docker compose up --build -d`, `docker compose run --rm app node scripts/init-db.js`, `docker compose run --rm app node scripts/seed-db.js`, smoke-test `http://localhost:3000/health`, login, orders, and tracking. Over plain local HTTP the `Secure` session cookie is withheld by design — simulate the proxy with an `X-Forwarded-Proto: https` header to exercise the authenticated flow locally.
+
 ## 11.6 Recommended production topology (PLANNED)
 
 ```mermaid
@@ -145,7 +166,7 @@ Before any public deployment:
 - [ ] `.env` excluded from version control and image builds
 - [ ] Nightly backups configured and a restore tested
 - [ ] `/health` monitored by an uptime service
-- [ ] Rate limiting on tracking and login
+- [x] Rate limiting on tracking and login (failed-login limiter + tracking-lookup limiter)
 - [ ] Automated tests green (see [10-testing-documentation.md](10-testing-documentation.md))
 - [ ] A staging batch of orders processed end to end
 - [ ] Printed claim stubs verified on the shop’s actual paper size
@@ -168,7 +189,7 @@ Before any public deployment:
 
 ## 11.9 Known deployment risks
 
-1. **Authorization not enforced + no rate limiting.** Any logged-in employee reaches every staff endpoint; login can be brute-forced; public tracking can be enumerated. See [07-authentication-authorization.md](07-authentication-authorization.md) §7.1.
+1. **Authorization not fully enforced.** Any logged-in employee reaches every staff endpoint except the OWNER-only ones; login/tracking are now rate-limited, but there is no per-account lockout or auth-failure logging. See [07-authentication-authorization.md](07-authentication-authorization.md) §7.1.
 2. **Reporting still flag-based.** Payments are recorded with timestamps, but reports/dashboard still derive “collected” from the `paid` flag on the order date — collections-by-payment-date is not yet attributed correctly. Receipts/refunds also don't exist yet.
 3. **Timezone drift.** Daily reports depend on `TZ_OFFSET_HOURS=8`; claim prefixes use UTC. Set the server timezone deliberately and document it.
 4. **Claim-number race.** Concurrent inserts can collide; the unique index returns `409` rather than corrupting data, but retries are not automatic.

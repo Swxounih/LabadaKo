@@ -7,9 +7,11 @@ const router = express.Router();
 const authController = require('../controllers/authController');
 const { requireJsonObject, requireFields } = require('../middleware/validate');
 const { requireAuth } = require('../middleware/auth');
+const { loginLimiter } = require('../middleware/rateLimit');
 
 router.post(
   '/login',
+  loginLimiter,
   requireJsonObject,
   requireFields('username', 'password'),
   authController.login

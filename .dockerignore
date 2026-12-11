@@ -1,0 +1,11 @@
+.git
+**/node_modules
+**/dist
+**/.env
+**/.env.local
+**/cookies*.txt
+frontend/test-results
+frontend/debug-login.png
+*.log
+README.md
+docs

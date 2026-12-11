@@ -1,0 +1,51 @@
+# Local rehearsal of the Railway deployment only — Railway does not use this file.
+# Usage:
+#   docker compose up --build -d
+#   docker compose run --rm app node scripts/init-db.js
+#   docker compose run --rm app node scripts/seed-db.js
+#   open http://localhost:3000
+# Then: docker compose down -v   (removes the rehearsal database)
+services:
+  mysql:
+    image: mysql:8
+    # Lightweight tuning for small-memory hosts (also used on Railway's MySQL service)
+    command: --innodb-buffer-pool-size=128M --performance-schema=OFF --disable-log-bin
+    environment:
+      MYSQL_ROOT_PASSWORD: ${MYSQL_ROOT_PASSWORD:-local-rehearsal-root-password}
+      MYSQL_DATABASE: labadako
+      MYSQL_USER: labadako_app
+      MYSQL_PASSWORD: ${MYSQL_PASSWORD:-local-rehearsal-app-password}
+    volumes:
+      - mysql_data:/var/lib/mysql
+    ports:
+      # Host port 3307: local machines usually already run MySQL on 3306.
+      # The app reaches MySQL internally on 3306 regardless.
+      - "3307:3306"
+    healthcheck:
+      test: ["CMD", "mysqladmin", "ping", "-h", "localhost", "-uroot", "-p${MYSQL_ROOT_PASSWORD:-local-rehearsal-root-password}"]
+      interval: 5s
+      timeout: 3s
+      retries: 20
+
+  app:
+    build: .
+    depends_on:
+      mysql:
+        condition: service_healthy
+    environment:
+      NODE_ENV: production
+      PORT: "3000"
+      DB_HOST: mysql
+      DB_PORT: "3306"
+      DB_USER: ${DB_USER:-labadako_app}
+      DB_PASSWORD: ${DB_PASSWORD:-local-rehearsal-app-password}
+      DB_NAME: labadako
+      TZ_OFFSET_HOURS: "8"
+      # LOCAL REHEARSAL ONLY — set a real random 32+ char secret on Railway
+      SESSION_SECRET: ${SESSION_SECRET:-local-rehearsal-session-secret-change-me-32}
+      FRONTEND_URL: http://localhost:3000
+    ports:
+      - "3000:3000"
+
+volumes:
+  mysql_data:

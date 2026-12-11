@@ -11,7 +11,12 @@
     "db:seed": "node scripts/seed-db.js",
     "test": "node --test"
   },
-  "keywords": ["laundry", "pos", "express", "mysql"],
+  "keywords": [
+    "laundry",
+    "pos",
+    "express",
+    "mysql"
+  ],
   "author": "",
   "license": "ISC",
   "dependencies": {
@@ -20,6 +25,7 @@
     "cors": "^2.8.6",
     "dotenv": "^18.0.10",
     "express": "^5.3.0",
+    "express-rate-limit": "^8.7.6",
     "express-session": "^1.18.1",
     "mysql2": "^3.26.5"
   },
