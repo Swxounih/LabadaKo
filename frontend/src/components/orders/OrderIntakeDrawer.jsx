@@ -452,11 +452,13 @@ export function OrderIntakeDrawer({ open, onClose, onCreated }) {
           <Select
             label="Service"
             name="serviceId"
-            value={form.serviceId}
+            value={form.serviceId ?? ''}
             onChange={(event) => setField('serviceId', event.target.value ? Number(event.target.value) : null)}
             options={serviceOptions}
             className="sm:col-span-2"
             placeholder="Select service"
+            error={errors.serviceId}
+            required
           />
           <Input
             label="Weight (kg)"
