@@ -45,8 +45,8 @@ function NavItem({ item, expanded, onNavigate }) {
           'relative flex h-10 items-center rounded-field text-[13.5px] font-medium transition-colors duration-150',
           expanded ? 'gap-3 px-3' : 'justify-center px-0',
           isActive
-            ? 'bg-white/10 text-nav-ink'
-            : 'text-nav-muted hover:bg-white/[0.06] hover:text-nav-ink'
+            ? 'bg-brand-soft text-ink'
+            : 'text-muted hover:bg-cloth-2 hover:text-ink'
         )
       }
     >
@@ -55,7 +55,7 @@ function NavItem({ item, expanded, onNavigate }) {
           <span
             className={cn(
               'absolute left-0 top-1/2 h-5 w-[3px] -translate-y-1/2 rounded-r-full transition-colors',
-              isActive ? 'bg-nav-edge' : 'bg-transparent'
+              isActive ? 'bg-brand' : 'bg-transparent'
             )}
             aria-hidden="true"
           />
@@ -90,7 +90,7 @@ function SecondaryLink({ item, expanded, onNavigate }) {
   );
 
   const classes = cn(
-    'flex h-10 items-center rounded-field text-[13.5px] font-medium text-nav-muted transition-colors duration-150 hover:bg-white/[0.06] hover:text-nav-ink',
+    'flex h-10 items-center rounded-field text-[13.5px] font-medium text-muted transition-colors duration-150 hover:bg-cloth-2 hover:text-ink',
     expanded ? 'gap-3 px-3' : 'justify-center px-0'
   );
 
@@ -115,15 +115,15 @@ function SidebarContents({ expanded, pinned, onTogglePin, onNavigate, mobile = f
 
   return (
     <>
-      <div className={cn('flex h-16 shrink-0 items-center border-b border-white/[0.08] px-4', expanded ? 'justify-between' : 'justify-center')}>
+      <div className={cn('flex h-16 shrink-0 items-center border-b border-line px-4', expanded ? 'justify-between' : 'justify-center')}>
         <Link to="/dashboard" onClick={onNavigate} className="rounded-md" aria-label="LabadaKo dashboard">
-          <Logo tone="nav" showWordmark={expanded} />
+          <Logo showWordmark={expanded} />
         </Link>
         {mobile && (
           <button
             type="button"
             onClick={onNavigate}
-            className="rounded-field p-2 text-nav-muted hover:bg-white/10 hover:text-nav-ink"
+            className="rounded-field p-2 text-muted hover:bg-cloth-2 hover:text-ink"
             aria-label="Close navigation"
           >
             <X className="h-4 w-4" />
@@ -140,7 +140,7 @@ function SidebarContents({ expanded, pinned, onTogglePin, onNavigate, mobile = f
         ))}
       </nav>
 
-      <div className="space-y-1 border-t border-white/[0.08] px-3 py-3">
+      <div className="space-y-1 border-t border-line px-3 py-3">
         {secondaryNav.map((item) => (
           <SecondaryLink key={item.label} item={item} expanded={expanded} onNavigate={onNavigate} />
         ))}
@@ -152,7 +152,7 @@ function SidebarContents({ expanded, pinned, onTogglePin, onNavigate, mobile = f
             aria-pressed={pinned}
             title={expanded ? undefined : pinned ? 'Unpin sidebar' : 'Pin sidebar'}
             className={cn(
-              'flex h-10 w-full items-center rounded-field text-[13.5px] font-medium text-nav-muted transition-colors duration-150 hover:bg-white/[0.06] hover:text-nav-ink',
+              'flex h-10 w-full items-center rounded-field text-[13.5px] font-medium text-muted transition-colors duration-150 hover:bg-cloth-2 hover:text-ink',
               expanded ? 'gap-3 px-3' : 'justify-center px-0'
             )}
           >
@@ -205,7 +205,7 @@ export function Sidebar({ pinned, onTogglePin, mobileOpen, onMobileClose }) {
     <>
       <aside
         className={cn(
-          'app-sidebar fixed inset-y-0 left-0 z-40 hidden flex-col overflow-hidden bg-nav text-nav-ink transition-[width,box-shadow] duration-200 ease-out lg:flex',
+          'app-sidebar fixed inset-y-0 left-0 z-40 hidden flex-col overflow-hidden border-r border-line bg-cloth text-ink transition-[width,box-shadow] duration-200 ease-out lg:flex',
           expanded ? 'w-[248px] shadow-float' : 'w-[76px]'
         )}
         onMouseEnter={() => setHovered(true)}
@@ -232,7 +232,7 @@ export function Sidebar({ pinned, onTogglePin, mobileOpen, onMobileClose }) {
             aria-hidden="true"
           />
           <aside
-            className="absolute inset-y-0 left-0 flex w-[272px] animate-drawer flex-col bg-nav text-nav-ink"
+            className="absolute inset-y-0 left-0 flex w-[272px] animate-drawer flex-col border-r border-line bg-cloth text-ink"
             aria-label="LabadaKo navigation"
             ref={closeRef}
             tabIndex={-1}
