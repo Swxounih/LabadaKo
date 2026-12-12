@@ -19,6 +19,7 @@ LabadaKo is a web-based laundry shop management and point-of-sale (POS) system. 
 - Public landing page and claim-number tracking page (no login) — tracking API works; the `/track` page UI is currently blank (layout bug, tracked in the checklist)
 - Session authentication: login page, protected staff routes, bcrypt password hashes, `OWNER`/`EMPLOYEE` roles with a seeded permission matrix; employees/settings routes are OWNER-enforced (`403`) in API + UI
 - Management modules: Customers (search/create/edit + intake linking/dupe warning), Employees (create/search/edit/deactivate), Services & Add-ons (tabs, flat/percent, active toggles), Settings (shop info, 7-day hours, timezone/currency), and payment recording with partial-payment balance + history in the order drawer
+- Xendit e-wallet payments (branch `feat/xendit-ewallet-payment`): staff-show QR at intake (upfront) and pickup (balance) for GCash, Maya, and QRPh (scannable from GCash/Maya/MariBank); settled only via verified Xendit webhook or server-side reconciliation poll, with a test-mode simulator for localhost demos. Setup: [docs/XENDIT-SETUP.md](docs/XENDIT-SETUP.md)
 - Normalized v2 database (13 tables): users/roles/permissions, customers, services/addons catalog, orders with FKs and price snapshots, order add-ons, status history with actor, payments schema, business settings, audit log schema
 - Light and dark color schemes, responsive layout, and collapsible staff sidebar
 
@@ -101,6 +102,9 @@ Backend (`backend/.env`):
 | `DB_NAME` | Database name (default `labadako`) |
 | `TZ_OFFSET_HOURS` | Shop timezone offset (default `8` for Manila) |
 | `FRONTEND_URL` | Allowed CORS origin (default `http://localhost:5173`) |
+| `XENDIT_SECRET_KEY` | Xendit secret key (test business for demos) — server-only, see docs/XENDIT-SETUP.md |
+| `XENDIT_MODE` | `test` or `live` (enables test-mode simulate; blank = infer from key) |
+| `XENDIT_WEBHOOK_TOKEN` | Xendit Payments webhook callback token (`x-callback-token` verification) |
 | `SESSION_SECRET` | Session signing secret — set a long random value outside local dev (auth landed with v2) |
 
 Frontend: no `.env` is required in development. Set `VITE_API_BASE` only if the API is not proxied at `/api`.

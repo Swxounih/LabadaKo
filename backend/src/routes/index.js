@@ -13,6 +13,7 @@ const customerRoutes = require('./customerRoutes');
 const employeeRoutes = require('./employeeRoutes');
 const serviceRoutes = require('./serviceRoutes');
 const settingsRoutes = require('./settingsRoutes');
+const webhookRoutes = require('./webhookRoutes');
 const { notFoundHandler } = require('../middleware/errorHandler');
 
 function createApiRouter() {
@@ -22,6 +23,7 @@ function createApiRouter() {
   router.use('/', catalogRoutes);        // GET /api/services, POST /api/quote, POST /api/change
   router.use('/track', trackRoutes);     // GET /api/track/:claimNo
   router.use('/auth', authRoutes);       // POST /api/auth/login, POST /api/auth/logout, GET /api/auth/me
+  router.use('/webhooks', webhookRoutes); // POST /api/webhooks/xendit (token-verified, no session)
 
   // Protected routes (require authentication)
   const protectedRouter = express.Router();

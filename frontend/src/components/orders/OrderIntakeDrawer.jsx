@@ -1,9 +1,10 @@
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import { Check, CircleAlert, Plus } from 'lucide-react';
 import { catalogApi, customersApi, ordersApi } from '../../services/api';
 import { useMutation } from '../../hooks';
 import { useAuth } from '../../hooks/useAuth';
 import { Button, Drawer, Input, Select } from '../ui';
+import { PaymentQrModal } from './PaymentQrModal';
 import { cn, formatPeso } from '../../utils';
 
 /** Philippine mobile: 11 digits starting 09, displayed as 0900 000 000 (4-3-4). */
@@ -54,9 +55,17 @@ export function OrderIntakeDrawer({ open, onClose, onCreated }) {
   const [upfrontTendered, setUpfrontTendered] = useState('');
   const [upfrontMethod, setUpfrontMethod] = useState('cash');
   const [upfrontReference, setUpfrontReference] = useState('');
+  // Xendit QR upfront: set at submit, consumed in onSuccess after the
+  // unpaid order exists (the QR amount must be server-derived from it).
+  const pendingXenditRef = useRef(null);
+  const [qrAttempt, setQrAttempt] = useState(null);
+  const [qrStarting, setQrStarting] = useState(false);
+  const [xenditCreateError, setXenditCreateError] = useState(null);
 
   const { mutate: createOrder, loading: creating, error: createError } = useMutation(ordersApi.create, {
     onSuccess: (order) => {
+      const xenditChannel = pendingXenditRef.current;
+      pendingXenditRef.current = null;
       setForm(EMPTY_FORM);
       setErrors({});
       setQuote(null);
@@ -67,8 +76,33 @@ export function OrderIntakeDrawer({ open, onClose, onCreated }) {
       setUpfrontTendered('');
       setUpfrontMethod('cash');
       setUpfrontReference('');
-      onCreated?.(order);
-      onClose?.();
+      setXenditCreateError(null);
+      if (!xenditChannel) {
+        onCreated?.(order);
+        onClose?.();
+        return;
+      }
+      // Upfront QR: the order now exists unpaid. Generate its QR first,
+      // then hand off — onCreated opens the detail drawer and the QR modal
+      // overlays it. On failure the (reset) intake stays open with a clear
+      // warning so staff don't re-submit a duplicate order; the unpaid
+      // order is already in the list / detail drawer behind this one.
+      setQrStarting(true);
+      ordersApi
+        .createXenditPayment(order.id, { channel: xenditChannel })
+        .then((attempt) => {
+          onCreated?.(order);
+          onClose?.();
+          setQrAttempt(attempt);
+        })
+        .catch((err) => {
+          onCreated?.(order);
+          setXenditCreateError(
+            `Order ${order.claimNo} was created as unpaid, but its payment QR could not be generated: ${err.message} ` +
+              'Close this drawer and use "Show payment QR" in the order details, or collect cash/manual payment instead.'
+          );
+        })
+        .finally(() => setQrStarting(false));
     },
   });
 
@@ -97,8 +131,10 @@ export function OrderIntakeDrawer({ open, onClose, onCreated }) {
   const phoneComplete = !form.walkinPhone.trim() || isValidPhMobile(form.walkinPhone);
   const upfrontTenderedNum = Number(upfrontTendered);
   const paymentTypeComplete = form.paid !== null;
+  const isXenditUpfront = form.paid === true && upfrontMethod === 'xendit';
   const upfrontComplete =
     form.paid !== true ||
+    upfrontMethod === 'xendit' ||
     (Number.isFinite(upfrontTenderedNum) &&
       upfrontTenderedNum > 0 &&
       (!quote || upfrontTenderedNum >= quote.total) &&
@@ -292,8 +328,10 @@ export function OrderIntakeDrawer({ open, onClose, onCreated }) {
       nextErrors.paymentType = 'Choose how the customer will pay: upfront or on pickup.';
     }
 
-    // Upfront payment: tendered must cover the total (excess becomes change)
-    if (form.paid) {
+    // Upfront payment: tendered must cover the total (excess becomes change).
+    // Xendit QR upfront needs no tendered/reference — amount comes from the
+    // server-created order and payment is verified by webhook.
+    if (form.paid && upfrontMethod !== 'xendit') {
       if (!upfrontTendered.trim() || !Number.isFinite(upfrontTenderedNum) || upfrontTenderedNum <= 0) {
         nextErrors.upfrontTendered = 'Enter the amount received from the customer.';
       } else if (quote && upfrontTenderedNum < quote.total) {
@@ -342,20 +380,24 @@ export function OrderIntakeDrawer({ open, onClose, onCreated }) {
       // Upfront cash is recorded server-side as a real payment row (atomic with
       // the order); the paid flag derives from it, so don't send paid:true here.
       paid: false,
-      initialPayment: form.paid
-        ? {
-            tenderedAmount: upfrontTenderedNum,
-            method: upfrontMethod,
-            reference: upfrontReference.trim() || null,
-          }
-        : undefined,
+      initialPayment:
+        form.paid && upfrontMethod !== 'xendit'
+          ? {
+              tenderedAmount: upfrontTenderedNum,
+              method: upfrontMethod,
+              reference: upfrontReference.trim() || null,
+            }
+          : undefined,
       notes: form.notes.trim(),
     };
 
+    pendingXenditRef.current =
+      form.paid && upfrontMethod === 'xendit' ? 'QRPH' : null;
     createOrder(orderData);
   };
 
   return (
+    <>
     <Drawer
       open={open}
       onClose={onClose}
@@ -375,6 +417,11 @@ export function OrderIntakeDrawer({ open, onClose, onCreated }) {
               {createError.message}
             </p>
           )}
+          {xenditCreateError && (
+            <p className="rounded-panel border border-amber-300 bg-amber-50 px-3 py-2 text-[12.5px] text-amber-900" role="alert">
+              {xenditCreateError}
+            </p>
+          )}
           <div className="flex items-center justify-between gap-4">
             <div>
               <p className="text-[11.5px] text-muted">Total to collect</p>
@@ -383,19 +430,19 @@ export function OrderIntakeDrawer({ open, onClose, onCreated }) {
               </p>
             </div>
             <div className="flex items-center gap-2">
-              <Button variant="ghost" onClick={onClose} disabled={creating}>
+              <Button variant="ghost" onClick={onClose} disabled={creating || qrStarting}>
                 Cancel
               </Button>
               <Button
                 type="submit"
                 form="intake-form"
-                loading={creating}
-                disabled={creating}
+                loading={creating || qrStarting}
+                disabled={creating || qrStarting}
                 aria-disabled={!canSubmit}
                 className={canSubmit ? undefined : 'cursor-not-allowed opacity-50'}
               >
                 <Check className="h-4 w-4" aria-hidden="true" />
-                Create &amp; print stub
+                {isXenditUpfront ? 'Create & show QR' : 'Create & print stub'}
               </Button>
             </div>
           </div>
@@ -717,20 +764,22 @@ export function OrderIntakeDrawer({ open, onClose, onCreated }) {
                 </span>
               </div>
               <div className="grid gap-3 sm:grid-cols-2">
-                <Input
-                  label={upfrontMethod === 'cash' ? 'Cash received from customer' : 'Amount received'}
-                  name="upfrontTendered"
-                  type="number"
-                  inputMode="decimal"
-                  value={upfrontTendered}
-                  onChange={(event) =>
-                    handleUpfrontChange(setUpfrontTendered, 'upfrontTendered', event.target.value)
-                  }
-                  error={errors.upfrontTendered}
-                  placeholder={quote ? formatPeso(quote.total) : '0.00'}
-                  helperText="Cash handed over — change is calculated from this."
-                  required
-                />
+                {upfrontMethod !== 'xendit' && (
+                  <Input
+                    label={upfrontMethod === 'cash' ? 'Cash received from customer' : 'Amount received'}
+                    name="upfrontTendered"
+                    type="number"
+                    inputMode="decimal"
+                    value={upfrontTendered}
+                    onChange={(event) =>
+                      handleUpfrontChange(setUpfrontTendered, 'upfrontTendered', event.target.value)
+                    }
+                    error={errors.upfrontTendered}
+                    placeholder={quote ? formatPeso(quote.total) : '0.00'}
+                    helperText="Cash handed over — change is calculated from this."
+                    required
+                  />
+                )}
                 <Select
                   label="Payment method"
                   name="upfrontMethod"
@@ -738,26 +787,36 @@ export function OrderIntakeDrawer({ open, onClose, onCreated }) {
                   onChange={(event) =>
                     handleUpfrontChange(setUpfrontMethod, 'upfrontMethod', event.target.value)
                   }
+                  className={upfrontMethod === 'xendit' ? 'sm:col-span-2' : undefined}
                   options={[
                     { value: 'cash', label: 'Cash' },
-                    { value: 'ewallet', label: 'E-wallet' },
+                    { value: 'ewallet', label: 'E-wallet (manual)' },
+                    { value: 'xendit', label: 'GCash / Maya / QRPh — show QR' },
                     { value: 'bank_transfer', label: 'Bank transfer' },
                     { value: 'card', label: 'Card' },
                     { value: 'other', label: 'Other' },
                   ]}
                 />
               </div>
-              <Input
-                label={upfrontMethod === 'cash' ? 'Reference number (optional)' : 'Reference number'}
-                name="upfrontReference"
-                value={upfrontReference}
-                onChange={(event) =>
-                  handleUpfrontChange(setUpfrontReference, 'upfrontReference', event.target.value)
-                }
-                error={errors.upfrontReference}
-                placeholder="Transaction / auth code"
-                required={upfrontMethod !== 'cash'}
-              />
+              {upfrontMethod === 'xendit' ? (
+                <p className="text-[12.5px] leading-relaxed text-ink-2" role="status">
+                  After creating the order, a payment QR will be shown for the customer to scan
+                  (GCash, Maya, or any QRPh app incl. MariBank). If they don&apos;t pay now, the
+                  balance is simply due on pickup.
+                </p>
+              ) : (
+                <Input
+                  label={upfrontMethod === 'cash' ? 'Reference number (optional)' : 'Reference number'}
+                  name="upfrontReference"
+                  value={upfrontReference}
+                  onChange={(event) =>
+                    handleUpfrontChange(setUpfrontReference, 'upfrontReference', event.target.value)
+                  }
+                  error={errors.upfrontReference}
+                  placeholder="Transaction / auth code"
+                  required={upfrontMethod !== 'cash'}
+                />
+              )}
               {upfrontChange !== null && upfrontTenderedNum > 0 && (
                 <p
                   className={cn(
@@ -820,6 +879,27 @@ export function OrderIntakeDrawer({ open, onClose, onCreated }) {
         />
       </form>
     </Drawer>
+
+    {qrAttempt && (
+      <PaymentQrModal
+        key={qrAttempt.id}
+        attempt={qrAttempt}
+        claimNo={qrAttempt.claimNo}
+        onClose={() => setQrAttempt(null)}
+        onPaid={() => {
+          ordersApi
+            .get(qrAttempt.orderId)
+            .then((fresh) => onCreated?.(fresh))
+            .catch(() => {});
+        }}
+        onSwitchChannel={(channel) =>
+          ordersApi
+            .createXenditPayment(qrAttempt.orderId, { channel, replacePending: true })
+            .then((attempt) => setQrAttempt(attempt))
+        }
+      />
+    )}
+    </>
   );
 }
 

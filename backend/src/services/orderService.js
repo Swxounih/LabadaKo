@@ -132,6 +132,16 @@ function createOrderService() {
     },
 
     /**
+     * Detailed order by ID (history/addons/payments/paidAmount attached).
+     * Used by the Xendit webhook/polling path to publish SSE updates.
+     */
+    async getDetailedById(id) {
+      const order = await Order.findById(id);
+      if (!order) throw notFound('Order not found');
+      return withDetails(order);
+    },
+
+    /**
      * Get order by claim number (public view - includes history and addons)
      * @param {string} claimNo - Claim number
      * @returns {Promise<Object>} Order with history and addons

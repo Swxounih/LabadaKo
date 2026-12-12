@@ -1,9 +1,10 @@
 import { useEffect, useState } from 'react';
 import { useAuth } from '../../hooks/useAuth';
-import { Check, CircleAlert, CreditCard, Phone, Printer, Receipt, RotateCcw, User } from 'lucide-react';
+import { Check, CircleAlert, CreditCard, Phone, Printer, QrCode, Receipt, RotateCcw, User } from 'lucide-react';
 import { ordersApi } from '../../services/api';
 import { Button, Drawer, Input, Select, StatusBadge } from '../ui';
 import { ClaimStub, StubPrintPortal } from './ClaimStub';
+import { PaymentQrModal } from './PaymentQrModal';
 import {
   STATUS,
   STATUS_ORDER,
@@ -30,6 +31,7 @@ export function OrderDetailDrawer({ order, open, onClose, onChanged }) {
   const [payTendered, setPayTendered] = useState('');
   const [payMethod, setPayMethod] = useState('cash');
   const [payReference, setPayReference] = useState('');
+  const [qrAttempt, setQrAttempt] = useState(null);
 
   // Helper to normalize order fields from both v1 and v2 formats
   const normalizeOrder = (o) => {
@@ -199,6 +201,33 @@ export function OrderDetailDrawer({ order, open, onClose, onChanged }) {
         receivedBy: user.id,
       })
     );
+  };
+
+  // Xendit QR: create/reuse the pending attempt server-side, then show the
+  // QR to the customer. Channel switch = cancel + create (replacePending).
+  const openXenditQr = async (channel = 'QRPH', replacePending = false) => {
+    if (!detail?.id) return;
+    setError(null);
+    try {
+      const attempt = await ordersApi.createXenditPayment(detail.id, { channel, replacePending });
+      setQrAttempt(attempt);
+    } catch (err) {
+      setError(err.message);
+      throw err;
+    }
+  };
+
+  const handleQrPaid = () => {
+    if (!detail?.id) return;
+    ordersApi
+      .get(detail.id)
+      .then((fresh) => {
+        setDetail(normalizeOrder(fresh));
+        onChanged?.();
+      })
+      .catch(() => {
+        // SSE refetch on this drawer will also refresh the payment state.
+      });
   };
 
   if (!detail) return null;
@@ -419,7 +448,13 @@ export function OrderDetailDrawer({ order, open, onClose, onChanged }) {
                   <li key={p.id} className="flex items-center justify-between gap-3 py-2.5">
                     <span>
                       <span className="font-medium text-ink">{formatPeso(p.amount)}</span>
-                      <span className="text-muted"> · {p.method}</span>
+                      <span className="text-muted">
+                        {' · '}
+                        {p.method}
+                        {p.channel
+                          ? ` (${{ GCASH: 'GCash', PAYMAYA: 'Maya', QRPH: 'QRPh' }[p.channel] || p.channel})`
+                          : ''}
+                      </span>
                       {p.reference && <span className="text-muted"> · {p.reference}</span>}
                       {p.tenderedAmount != null && p.method === 'cash' && (
                         <span className="text-muted"> · cash received {formatPeso(p.tenderedAmount)}</span>
@@ -471,7 +506,7 @@ export function OrderDetailDrawer({ order, open, onClose, onChanged }) {
                     className={payMethod === 'cash' ? undefined : 'sm:col-span-2'}
                     options={[
                       { value: 'cash', label: 'Cash' },
-                      { value: 'ewallet', label: 'E-wallet' },
+                      { value: 'ewallet', label: 'E-wallet (manual)' },
                       { value: 'bank_transfer', label: 'Bank transfer' },
                       { value: 'card', label: 'Card' },
                       { value: 'other', label: 'Other' },
@@ -510,6 +545,21 @@ export function OrderDetailDrawer({ order, open, onClose, onChanged }) {
                 >
                   <CreditCard className="h-4 w-4" aria-hidden="true" />
                   Collect payment
+                </Button>
+              </div>
+            )}
+
+            {!normalized.paid && (
+              <div className="mt-3 flex flex-wrap items-center justify-between gap-3 rounded-panel border border-brand-line bg-brand-soft/50 px-4 py-3.5">
+                <div>
+                  <p className="text-[13px] font-medium text-ink">GCash, Maya, or any QRPh app</p>
+                  <p className="text-[12px] text-muted">
+                    Show a QR for the customer to scan — payment is verified by Xendit.
+                  </p>
+                </div>
+                <Button variant="secondary" onClick={() => openXenditQr('QRPH').catch(() => {})}>
+                  <QrCode className="h-4 w-4" aria-hidden="true" />
+                  Show payment QR
                 </Button>
               </div>
             )}
@@ -558,6 +608,17 @@ export function OrderDetailDrawer({ order, open, onClose, onChanged }) {
           )}
         </div>
       </Drawer>
+
+      {qrAttempt && (
+        <PaymentQrModal
+          key={qrAttempt.id}
+          attempt={qrAttempt}
+          claimNo={normalized.claimNo}
+          onClose={() => setQrAttempt(null)}
+          onPaid={handleQrPaid}
+          onSwitchChannel={(channel) => openXenditQr(channel, true)}
+        />
+      )}
 
       <StubPrintPortal order={open ? normalized : null} />
     </>

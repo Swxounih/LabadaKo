@@ -14,6 +14,7 @@ async function initDatabase() {
     port: parseInt(process.env.DB_PORT || '3306', 10),
     user: process.env.DB_USER || 'root',
     password: process.env.DB_PASSWORD || '',
+    allowPublicKeyRetrieval: true, // MySQL 8 caching_sha2 cold-cache login (see src/config/database.js)
   });
 
   const dbName = process.env.DB_NAME || 'labadako';

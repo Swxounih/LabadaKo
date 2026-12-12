@@ -596,6 +596,7 @@ async function getOrderPayments(orderId) {
     tenderedAmount: r.tendered_amount === null || r.tendered_amount === undefined ? null : parseFloat(r.tendered_amount),
     changeDue: r.change_due === null || r.change_due === undefined ? null : parseFloat(r.change_due),
     method: r.method,
+    channel: r.channel || null,
     reference: r.reference,
     receivedBy: r.received_by ? {
       id: r.received_by,

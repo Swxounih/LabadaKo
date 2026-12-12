@@ -25,6 +25,12 @@ const pool = mysql.createPool({
   queueLimit: 0,
   enableKeepAlive: true,
   keepAliveInitialDelay: 0,
+  // MySQL 8 caching_sha2_password first-login (cold auth cache, e.g. fresh
+  // Railway MySQL user) needs RSA key retrieval over the non-TLS connection,
+  // otherwise mysql2 refuses to authenticate. Safe here because app<->DB
+  // traffic stays on the host's private network; do NOT point DB_HOST at a
+  // public endpoint with this on — use TLS (`ssl`) for public connections.
+  allowPublicKeyRetrieval: true,
   // Return dates as Date objects, not strings
   dateStrings: false,
   // Support for JSON columns
