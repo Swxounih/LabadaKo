@@ -8,7 +8,7 @@ const cors = require('cors');
 const cookieParser = require('cookie-parser');
 const session = require('express-session');
 const path = require('path');
-const { testConnection } = require('./config/database');
+const { testConnection, ensureXenditPaymentSchema } = require('./config/database');
 const { createApiRouter } = require('./routes');
 const { errorHandler, notFound } = require('./middleware/errorHandler');
 
@@ -98,6 +98,15 @@ async function start() {
     if (!dbConnected) {
       console.error('Failed to connect to database. Please check your .env configuration.');
       process.exit(1);
+    }
+
+    // Apply Xendit schema if missing (deployed DBs predate the feature and
+    // PaaS deploys don't run migrate scripts). Non-fatal: the rest of the
+    // app keeps serving; only QR payment endpoints would 500 without it.
+    try {
+      await ensureXenditPaymentSchema();
+    } catch (schemaError) {
+      console.error('✗ Xendit payment schema check failed (QR payments unavailable):', schemaError.message);
     }
 
     // Create and start app

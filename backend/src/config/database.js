@@ -55,6 +55,59 @@ async function testConnection() {
   }
 }
 
+// Keep in sync with database/schema_v2.sql + scripts/migrate-xendit-payments.js.
+const CREATE_PAYMENT_ATTEMPTS_SQL = `
+CREATE TABLE IF NOT EXISTS \`payment_attempts\` (
+  \`id\` INT UNSIGNED NOT NULL AUTO_INCREMENT,
+  \`order_id\` INT UNSIGNED NOT NULL,
+  \`channel_code\` VARCHAR(20) NOT NULL,
+  \`reference_id\` VARCHAR(255) NOT NULL,
+  \`provider_payment_request_id\` VARCHAR(100) DEFAULT NULL,
+  \`provider_payment_id\` VARCHAR(100) DEFAULT NULL,
+  \`amount\` DECIMAL(10,2) NOT NULL,
+  \`currency\` CHAR(3) NOT NULL DEFAULT 'PHP',
+  \`status\` ENUM('pending','succeeded','failed','expired','cancelled') NOT NULL DEFAULT 'pending',
+  \`qr_payload\` TEXT DEFAULT NULL,
+  \`qr_action_type\` VARCHAR(40) DEFAULT NULL,
+  \`failure_code\` VARCHAR(100) DEFAULT NULL,
+  \`initiated_by\` INT UNSIGNED NOT NULL,
+  \`payment_id\` INT UNSIGNED DEFAULT NULL,
+  \`expires_at\` DATETIME DEFAULT NULL,
+  \`settled_at\` DATETIME DEFAULT NULL,
+  \`created_at\` DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+  \`updated_at\` DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
+  PRIMARY KEY (\`id\`),
+  UNIQUE KEY \`uk_pa_reference_id\` (\`reference_id\`),
+  UNIQUE KEY \`uk_pa_provider_request_id\` (\`provider_payment_request_id\`),
+  KEY \`idx_pa_order_id\` (\`order_id\`),
+  KEY \`idx_pa_status\` (\`status\`),
+  KEY \`idx_pa_created_at\` (\`created_at\`),
+  CONSTRAINT \`fk_pa_order\` FOREIGN KEY (\`order_id\`) REFERENCES \`orders\` (\`id\`) ON DELETE CASCADE,
+  CONSTRAINT \`fk_pa_user\` FOREIGN KEY (\`initiated_by\`) REFERENCES \`users\` (\`id\`) ON DELETE RESTRICT,
+  CONSTRAINT \`fk_pa_payment\` FOREIGN KEY (\`payment_id\`) REFERENCES \`payments\` (\`id\`) ON DELETE SET NULL
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci`;
+
+/**
+ * Idempotently apply the Xendit schema (payments.channel + payment_attempts)
+ * at boot. Deployed DBs created before the Xendit feature lack both, and
+ * PaaS deploys don't run the migrate scripts — without this, QR payment
+ * endpoints 500 with ER_NO_SUCH_TABLE. Safe to run on every startup.
+ */
+async function ensureXenditPaymentSchema() {
+  const [cols] = await pool.execute(
+    `SELECT COUNT(*) AS c FROM INFORMATION_SCHEMA.COLUMNS
+     WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = 'payments' AND COLUMN_NAME = 'channel'`
+  );
+  if (Number(cols[0]?.c || 0) === 0) {
+    await pool.execute(
+      "ALTER TABLE payments ADD COLUMN channel VARCHAR(20) DEFAULT NULL AFTER method"
+    );
+    console.log('✓ Added payments.channel');
+  }
+  await pool.execute(CREATE_PAYMENT_ATTEMPTS_SQL);
+  console.log('✓ Xendit payment schema ready (payment_attempts)');
+}
+
 /**
  * Execute a query with parameters (prevents SQL injection)
  * @param {string} sql - SQL query with ? placeholders
@@ -135,5 +188,6 @@ module.exports = {
   execute,
   transaction,
   testConnection,
+  ensureXenditPaymentSchema,
   close,
 };
