@@ -13,6 +13,7 @@ const DB_CONFIG = {
   password: process.env.DB_PASSWORD || '',
   database: process.env.DB_NAME || 'labadako',
   dateStrings: false,
+  allowPublicKeyRetrieval: true, // MySQL 8 caching_sha2 cold-cache login (see src/config/database.js)
 };
 
 async function columnExists(conn, table, column) {
