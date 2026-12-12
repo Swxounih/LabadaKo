@@ -418,7 +418,7 @@ export function OrderIntakeDrawer({ open, onClose, onCreated }) {
             </p>
           )}
           {xenditCreateError && (
-            <p className="rounded-panel border border-amber-300 bg-amber-50 px-3 py-2 text-[12.5px] text-amber-900" role="alert">
+            <p className="rounded-panel border border-warning/30 bg-warning-soft px-3 py-2 text-[12.5px] text-warning" role="alert">
               {xenditCreateError}
             </p>
           )}
@@ -520,7 +520,7 @@ export function OrderIntakeDrawer({ open, onClose, onCreated }) {
               />
             </div>
             {duplicateCustomer && !form.customerId && (
-              <p className="flex flex-wrap items-center gap-x-2 gap-y-1 rounded-panel border border-amber-300 bg-amber-50 px-3.5 py-2.5 text-[12.5px] text-amber-900" role="status">
+              <p className="flex flex-wrap items-center gap-x-2 gap-y-1 rounded-panel border border-warning/30 bg-warning-soft px-3.5 py-2.5 text-[12.5px] text-warning" role="status">
                 <CircleAlert className="h-4 w-4 shrink-0" aria-hidden="true" />
                 <span>
                   A customer with this phone already exists:{' '}

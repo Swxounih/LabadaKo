@@ -155,7 +155,7 @@ export function PaymentQrModal({ attempt, claimNo, onClose, onPaid, onSwitchChan
         )}
 
         {current?.testMode && status !== 'succeeded' && (
-          <p className="rounded-panel border border-amber-300 bg-amber-50 px-3 py-2 text-center text-[12px] font-medium text-amber-900" role="status">
+          <p className="rounded-panel border border-warning/30 bg-warning-soft px-3 py-2 text-center text-[12px] font-medium text-warning" role="status">
             Xendit test mode — simulator only, no real payment moves.
           </p>
         )}

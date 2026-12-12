@@ -1,34 +1,28 @@
 /**
- * LabadaKo design system — "Blueing & Cotton"
- * Indigo blueing, cotton paper, claim tickets.
+ * LabadaKo design system — minimalist white.
+ * White surfaces, neutral black/grey accent, claim tickets.
+ * Light-only theme (no dark mode).
  */
 
 @import "tailwindcss";
 
 @theme {
   /* Surfaces */
-  --color-cotton: #f5f6f3;
+  --color-cotton: #ffffff;
   --color-cloth: #ffffff;
-  --color-cloth-2: #eef0ec;
-  --color-ink: #101b2d;
-  --color-ink-2: #45536a;
-  --color-muted: #6e7a8b;
-  --color-line: #dce1e6;
-  --color-line-strong: #c3cbd4;
+  --color-cloth-2: #f7f7f7;
+  --color-ink: #171717;
+  --color-ink-2: #525252;
+  --color-muted: #737373;
+  --color-line: #e5e5e5;
+  --color-line-strong: #d4d4d4;
 
-  /* Brand */
-  --color-brand: #1e3a66;
-  --color-brand-hover: #162c4f;
-  --color-brand-soft: #e9eff8;
-  --color-brand-line: #c7d6ec;
-  --color-link: #1e3a66;
-
-  /* Sidebar shell */
-  --color-nav: #101e33;
-  --color-nav-hover: #182b46;
-  --color-nav-ink: #e7eef7;
-  --color-nav-muted: #9aaec9;
-  --color-nav-edge: #a9c6ee;
+  /* Brand (neutral black/grey) */
+  --color-brand: #171717;
+  --color-brand-hover: #262626;
+  --color-brand-soft: #f5f5f5;
+  --color-brand-line: #e5e5e5;
+  --color-link: #171717;
 
   /* Order states */
   --color-received: #4a5a6e;
@@ -61,57 +55,11 @@
   --radius-stub: 6px;
 
   /* Elevation */
-  --shadow-panel: 0 1px 2px rgb(16 27 45 / 0.05);
-  --shadow-float: 0 24px 48px -28px rgb(9 18 32 / 0.55);
+  --shadow-panel: 0 1px 2px rgb(0 0 0 / 0.05);
+  --shadow-float: 0 24px 48px -28px rgb(0 0 0 / 0.28);
 
   /* Motion */
   --ease-out: cubic-bezier(0.2, 0.8, 0.2, 1);
-}
-
-@media (prefers-color-scheme: dark) {
-  :root {
-    --color-cotton: #0d1622;
-    --color-cloth: #141f2e;
-    --color-cloth-2: #1a2738;
-    --color-ink: #edf1f6;
-    --color-ink-2: #b7c2d0;
-    --color-muted: #8e9cae;
-    --color-line: #263447;
-    --color-line-strong: #354761;
-
-    --color-brand: #3b6ba8;
-    --color-brand-hover: #4a7dbb;
-    --color-brand-soft: #1b2c44;
-    --color-brand-line: #2d4666;
-    --color-link: #9cc0f0;
-
-    --color-nav: #0a111b;
-    --color-nav-hover: #142033;
-    --color-nav-ink: #e7eef7;
-    --color-nav-muted: #8fa4c0;
-    --color-nav-edge: #8fb2e6;
-
-    --color-received: #9fb0c4;
-    --color-received-soft: #1c2836;
-    --color-washing: #f0c06a;
-    --color-washing-soft: #332612;
-    --color-ready: #6fd3a8;
-    --color-ready-soft: #123227;
-    --color-claimed: #9aa8ba;
-    --color-claimed-soft: #1b2634;
-    --color-ticket: #f08aa4;
-    --color-ticket-soft: #3a1b26;
-
-    --color-danger: #f0a09a;
-    --color-danger-soft: #3a1a18;
-    --color-warning: #f0c06a;
-    --color-warning-soft: #332612;
-    --color-success: #6fd3a8;
-    --color-success-soft: #123227;
-
-    --shadow-panel: 0 1px 0 rgb(0 0 0 / 0.3);
-    --shadow-float: 0 24px 48px -28px rgb(0 0 0 / 0.8);
-  }
 }
 
 @layer base {
@@ -310,12 +258,6 @@
   animation: shimmer 1.4s ease-in-out infinite;
 }
 
-@media (prefers-color-scheme: dark) {
-  .skeleton::after {
-    background: linear-gradient(90deg, transparent, rgb(255 255 255 / 0.06), transparent);
-  }
-}
-
 /* The ticket edge, used only on order tiles and claim stubs */
 .ticket-tear {
   border-top: 1px dashed var(--color-line-strong);
@@ -346,18 +288,18 @@
 
     --color-cotton: #ffffff;
     --color-cloth: #ffffff;
-    --color-cloth-2: #f2f4f6;
-    --color-ink: #101b2d;
-    --color-ink-2: #45536a;
-    --color-muted: #6e7a8b;
-    --color-line: #dce1e6;
-    --color-line-strong: #c3cbd4;
+    --color-cloth-2: #f7f7f7;
+    --color-ink: #171717;
+    --color-ink-2: #525252;
+    --color-muted: #737373;
+    --color-line: #e5e5e5;
+    --color-line-strong: #d4d4d4;
 
-    --color-brand: #1e3a66;
-    --color-brand-hover: #162c4f;
-    --color-brand-soft: #e9eff8;
-    --color-brand-line: #c7d6ec;
-    --color-link: #1e3a66;
+    --color-brand: #171717;
+    --color-brand-hover: #262626;
+    --color-brand-soft: #f5f5f5;
+    --color-brand-line: #e5e5e5;
+    --color-link: #171717;
 
     --color-received: #4a5a6e;
     --color-received-soft: #edf0f3;

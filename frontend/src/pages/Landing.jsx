@@ -13,6 +13,9 @@ import {
   WashingMachine,
 } from 'lucide-react';
 import { Button, Logo } from '../components/ui';
+import heroBg from '../assets/landing/hero-bg.jpg';
+import servicesBg from '../assets/landing/services-bg.jpg';
+import trackBg from '../assets/landing/track-bg.jpg';
 
 const services = [
   {
@@ -132,13 +135,15 @@ export function Landing() {
       <main>
         {/* Hero */}
         <section className="relative overflow-hidden border-b border-line">
+          {/* TEMP background: replace src/assets/landing/hero-bg.jpg to change (same filename). */}
           <div
-            className="pointer-events-none absolute inset-0 opacity-60"
+            className="pointer-events-none absolute inset-0 bg-cover bg-center"
             aria-hidden="true"
-            style={{
-              backgroundImage:
-                'repeating-linear-gradient(90deg, transparent, transparent 23px, rgb(30 58 102 / 0.035) 23px, rgb(30 58 102 / 0.035) 24px), repeating-linear-gradient(0deg, transparent, transparent 23px, rgb(30 58 102 / 0.035) 23px, rgb(30 58 102 / 0.035) 24px)',
-            }}
+            style={{ backgroundImage: `url(${heroBg})` }}
+          />
+          <div
+            className="pointer-events-none absolute inset-0 bg-gradient-to-r from-cotton/90 via-cotton/55 to-cotton/20"
+            aria-hidden="true"
           />
           <div className="relative mx-auto grid w-full max-w-6xl gap-12 px-4 py-14 sm:px-6 lg:grid-cols-[1.05fr_0.95fr] lg:items-center lg:py-20">
             <div className="animate-rise">
@@ -276,8 +281,18 @@ export function Landing() {
         </section>
 
         {/* Services */}
-        <section id="services" className="scroll-mt-20">
-          <div className="mx-auto w-full max-w-6xl px-4 py-14 sm:px-6 lg:py-20">
+        <section id="services" className="relative scroll-mt-20 overflow-hidden">
+          {/* TEMP background: replace src/assets/landing/services-bg.jpg to change (same filename). */}
+          <div
+            className="pointer-events-none absolute inset-0 bg-cover bg-center"
+            aria-hidden="true"
+            style={{ backgroundImage: `url(${servicesBg})` }}
+          />
+          <div
+            className="pointer-events-none absolute inset-0 bg-cotton/80"
+            aria-hidden="true"
+          />
+          <div className="relative mx-auto w-full max-w-6xl px-4 py-14 sm:px-6 lg:py-20">
             <div className="max-w-2xl">
               <p className="text-[11.5px] font-semibold uppercase tracking-[0.16em] text-muted">Services</p>
               <h2 className="mt-2 font-display text-[30px] leading-tight text-ink sm:text-[36px]">
@@ -335,7 +350,7 @@ export function Landing() {
         </section>
 
         {/* How it works */}
-        <section id="how-it-works" className="scroll-mt-20 border-y border-line bg-cloth">
+        <section id="how-it-works" className="scroll-mt-20 border-y border-line bg-cloth-2">
           <div className="mx-auto w-full max-w-6xl px-4 py-14 sm:px-6 lg:py-20">
             <div className="grid gap-10 lg:grid-cols-[0.8fr_1.2fr] lg:items-start">
               <div>
@@ -357,7 +372,7 @@ export function Landing() {
 
               <ol className="grid gap-3 sm:grid-cols-2">
                 {steps.map((step, index) => (
-                  <li key={step.title} className="rounded-panel border border-line bg-cotton p-4">
+                  <li key={step.title} className="rounded-panel border border-line bg-cloth p-4">
                     <span className="tnum font-mono text-[11px] text-ticket">0{index + 1}</span>
                     <h3 className="mt-1.5 text-[15px] font-semibold text-ink">{step.title}</h3>
                     <p className="mt-1 text-[12.5px] leading-relaxed text-muted">{step.description}</p>
@@ -369,38 +384,39 @@ export function Landing() {
         </section>
 
         {/* Track band */}
-        <section className="relative overflow-hidden bg-nav text-nav-ink">
+        <section className="relative overflow-hidden border-b border-line bg-cotton text-ink">
+          {/* TEMP background: replace src/assets/landing/track-bg.jpg to change (same filename). */}
           <div
-            className="pointer-events-none absolute inset-0 opacity-[0.07]"
+            className="pointer-events-none absolute inset-0 bg-cover bg-center"
             aria-hidden="true"
-            style={{
-              backgroundImage:
-                'radial-gradient(circle at 1px 1px, #a9c6ee 1px, transparent 0)',
-              backgroundSize: '22px 22px',
-            }}
+            style={{ backgroundImage: `url(${trackBg})` }}
+          />
+          <div
+            className="pointer-events-none absolute inset-0 bg-gradient-to-r from-cotton/95 via-cotton/90 to-cotton/80"
+            aria-hidden="true"
           />
           <div className="relative mx-auto grid w-full max-w-6xl gap-8 px-4 py-14 sm:px-6 lg:grid-cols-2 lg:items-center lg:py-16">
             <div>
-              <p className="text-[11.5px] font-semibold uppercase tracking-[0.16em] text-nav-muted">
+              <p className="text-[11.5px] font-semibold uppercase tracking-[0.16em] text-muted">
                 Already dropped off?
               </p>
-              <h2 className="mt-2 font-display text-[28px] leading-tight text-nav-ink sm:text-[34px]">
+              <h2 className="mt-2 font-display text-[28px] leading-tight text-ink sm:text-[34px]">
                 Know where your laundry is.
               </h2>
-              <p className="mt-3 max-w-md text-[14px] leading-relaxed text-nav-muted">
+              <p className="mt-3 max-w-md text-[14px] leading-relaxed text-muted">
                 Enter the claim number from your stub. We will tell you whether it is waiting, washing, or ready
                 on the shelf.
               </p>
             </div>
 
             <form onSubmit={handleTrack} className="w-full max-w-md lg:ml-auto">
-              <label htmlFor="landing-claim" className="mb-1.5 block text-[12.5px] font-medium text-nav-muted">
+              <label htmlFor="landing-claim" className="mb-1.5 block text-[12.5px] font-medium text-muted">
                 Claim number
               </label>
               <div className="flex flex-col gap-2 sm:flex-row">
                 <div className="relative flex-1">
                   <Search
-                    className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-nav-muted"
+                    className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-muted"
                     aria-hidden="true"
                   />
                   <input
@@ -409,18 +425,18 @@ export function Landing() {
                     onChange={(event) => setClaimNo(event.target.value.toUpperCase())}
                     placeholder="LS-20261211-0001"
                     spellCheck="false"
-                    className="h-11 w-full rounded-field border border-white/15 bg-white/[0.06] pl-9 pr-3 font-mono text-[14px] uppercase tracking-wide text-nav-ink placeholder:font-sans placeholder:normal-case placeholder:tracking-normal placeholder:text-nav-muted/70 focus:border-nav-edge focus:outline-none focus:ring-2 focus:ring-nav-edge/30"
+                    className="h-11 w-full rounded-field border border-line bg-cloth pl-9 pr-3 font-mono text-[14px] uppercase tracking-wide text-ink placeholder:font-sans placeholder:normal-case placeholder:tracking-normal placeholder:text-muted/70 focus:border-ink focus:outline-none focus:ring-2 focus:ring-black/10"
                   />
                 </div>
                 <button
                   type="submit"
-                  className="inline-flex h-11 items-center justify-center gap-2 rounded-field bg-nav-ink px-4 text-[14px] font-medium text-nav transition-colors hover:bg-white"
+                  className="inline-flex h-11 items-center justify-center gap-2 rounded-field bg-brand px-4 text-[14px] font-medium text-white transition-colors hover:bg-brand-hover"
                 >
                   Check status
                   <ArrowRight className="h-4 w-4" aria-hidden="true" />
                 </button>
               </div>
-              <p className="mt-2 text-[11.5px] text-nav-muted">
+              <p className="mt-2 text-[11.5px] text-muted">
                 No sign-in. The number is all we need.
               </p>
             </form>
