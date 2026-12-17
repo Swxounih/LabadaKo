@@ -49,7 +49,7 @@ module.exports = {
    */
   async create(req, res, next) {
     try {
-      const { username, password, givenName, middleName, surname, roleId, active } = req.body;
+      const { username, password, givenName, middleName, surname, phone, roleId, active } = req.body;
 
       if (!username || !password || !givenName || !surname) {
         return next(badRequest('Username, password, given name, and surname are required'));
@@ -64,6 +64,7 @@ module.exports = {
         givenName,
         middleName,
         surname,
+        phone: phone ? String(phone).trim().slice(0, 20) : null,
         roleId: roleId || 2,
         active: active !== false,
       });

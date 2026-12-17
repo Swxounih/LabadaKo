@@ -1,4 +1,4 @@
--- LabadaKo Database Schema v2 (13 Tables)
+-- LabadaKo Database Schema v2 (16 Tables — incl. pickup & delivery)
 -- MySQL 8.0+ compatible
 -- Normalized schema with proper FKs, historical pricing, name decomposition
 
@@ -48,6 +48,7 @@ CREATE TABLE IF NOT EXISTS `users` (
   `given_name` VARCHAR(50) NOT NULL,
   `middle_name` VARCHAR(50) DEFAULT NULL,
   `surname` VARCHAR(50) NOT NULL,
+  `phone` VARCHAR(20) DEFAULT NULL,               -- rider contact shown to customers on delivery
   `role_id` TINYINT UNSIGNED NOT NULL DEFAULT 2,  -- default EMPLOYEE
   `active` TINYINT(1) NOT NULL DEFAULT 1,
   `last_login_at` DATETIME DEFAULT NULL,
@@ -135,16 +136,20 @@ CREATE TABLE IF NOT EXISTS `orders` (
   `walkin_phone` VARCHAR(20) DEFAULT NULL,
   `service_id` TINYINT UNSIGNED NOT NULL,
   `user_id` INT UNSIGNED NOT NULL,                -- staff who created
-  `weight_kg` DECIMAL(6,2) NOT NULL,
+  `fulfillment_type` ENUM('dropoff','pickup','delivery','pickup_and_delivery') NOT NULL DEFAULT 'dropoff',
+  `weight_kg` DECIMAL(6,2) DEFAULT NULL,          -- NULL while a pickup request awaits doorstep weighing
   `rush` TINYINT(1) NOT NULL DEFAULT 0,
   -- Price snapshots (historical pricing preservation)
-  `base_price` DECIMAL(10,2) NOT NULL,
+  `base_price` DECIMAL(10,2) NOT NULL DEFAULT 0,
   `addon_total` DECIMAL(10,2) NOT NULL DEFAULT 0,
   `rush_fee` DECIMAL(10,2) NOT NULL DEFAULT 0,
-  `total` DECIMAL(10,2) NOT NULL,
+  `delivery_fee` DECIMAL(10,2) NOT NULL DEFAULT 0, -- sum of delivery leg fee snapshots
+  `total` DECIMAL(10,2) NOT NULL DEFAULT 0,
   `paid` TINYINT(1) NOT NULL DEFAULT 0,
   `status` ENUM('received','washing','ready','claimed') NOT NULL DEFAULT 'received',
   `notes` TEXT DEFAULT NULL,
+  `weighed_at` DATETIME DEFAULT NULL,             -- set when a rider records pickup weight
+  `weighed_by` INT UNSIGNED DEFAULT NULL,
   `created_at` DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
   `ready_at` DATETIME DEFAULT NULL,
   `claimed_at` DATETIME DEFAULT NULL,
@@ -155,11 +160,13 @@ CREATE TABLE IF NOT EXISTS `orders` (
   KEY `idx_user_id` (`user_id`),
   KEY `idx_status` (`status`),
   KEY `idx_created_at` (`created_at`),
+  KEY `idx_fulfillment_type` (`fulfillment_type`),
   KEY `idx_walkin_name` (`walkin_surname`, `walkin_given_name`),
   KEY `idx_walkin_phone` (`walkin_phone`),
   CONSTRAINT `fk_order_customer` FOREIGN KEY (`customer_id`) REFERENCES `customers` (`id`) ON DELETE SET NULL,
   CONSTRAINT `fk_order_service` FOREIGN KEY (`service_id`) REFERENCES `services` (`id`) ON DELETE RESTRICT,
-  CONSTRAINT `fk_order_user` FOREIGN KEY (`user_id`) REFERENCES `users` (`id`) ON DELETE RESTRICT
+  CONSTRAINT `fk_order_user` FOREIGN KEY (`user_id`) REFERENCES `users` (`id`) ON DELETE RESTRICT,
+  CONSTRAINT `fk_order_weighed_by` FOREIGN KEY (`weighed_by`) REFERENCES `users` (`id`) ON DELETE SET NULL
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
 
 -- 9. order_addons — many-to-many order ↔ addon with price snapshot
@@ -274,8 +281,74 @@ CREATE TABLE IF NOT EXISTS `business_settings` (
   `timezone` VARCHAR(50) NOT NULL DEFAULT 'Asia/Manila',
   `currency` VARCHAR(10) NOT NULL DEFAULT 'PHP',
   `receipt_footer` TEXT DEFAULT NULL,
+  -- Pickup & delivery configuration
+  `delivery_enabled` TINYINT(1) NOT NULL DEFAULT 1,
+  `delivery_municipality` VARCHAR(100) DEFAULT 'Your Municipality',
+  `delivery_slots` TEXT DEFAULT NULL,             -- JSON array of time-slot labels
+  `delivery_instructions` TEXT DEFAULT NULL,
   `updated_at` DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
   CONSTRAINT `chk_singleton` CHECK (`id` = 1)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
+-- 14. delivery_zones — covered areas within the delivery municipality (flat fee per leg)
+CREATE TABLE IF NOT EXISTS `delivery_zones` (
+  `id` INT UNSIGNED NOT NULL AUTO_INCREMENT,
+  `name` VARCHAR(100) NOT NULL,                   -- barangay / zone / area name
+  `fee` DECIMAL(10,2) NOT NULL DEFAULT 0,         -- flat fee per delivery leg
+  `eta_text` VARCHAR(100) DEFAULT NULL,           -- e.g. '2-3 days' shown to customers
+  `active` TINYINT(1) NOT NULL DEFAULT 1,
+  `sort_order` SMALLINT UNSIGNED NOT NULL DEFAULT 0,
+  `created_at` DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+  `updated_at` DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
+  PRIMARY KEY (`id`),
+  KEY `idx_active_sort` (`active`, `sort_order`)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
+-- 15. deliveries — one row per pickup or return leg of an order
+CREATE TABLE IF NOT EXISTS `deliveries` (
+  `id` INT UNSIGNED NOT NULL AUTO_INCREMENT,
+  `order_id` INT UNSIGNED NOT NULL,
+  `kind` ENUM('pickup','return') NOT NULL,        -- pickup = collect from customer, return = deliver clean laundry
+  `status` ENUM('scheduled','assigned','out_for_delivery','delivered','failed','cancelled') NOT NULL DEFAULT 'scheduled',
+  `address` TEXT NOT NULL,                        -- address snapshot for this leg
+  `zone_id` INT UNSIGNED DEFAULT NULL,
+  `zone_name` VARCHAR(100) DEFAULT NULL,          -- zone name snapshot
+  `fee` DECIMAL(10,2) NOT NULL DEFAULT 0,         -- zone fee snapshot for this leg
+  `scheduled_date` DATE NOT NULL,
+  `slot_label` VARCHAR(80) NOT NULL,              -- preset time window chosen at booking
+  `assigned_to` INT UNSIGNED DEFAULT NULL,        -- rider (active staff user)
+  `assigned_at` DATETIME DEFAULT NULL,
+  `dispatched_at` DATETIME DEFAULT NULL,
+  `delivered_at` DATETIME DEFAULT NULL,
+  `failed_at` DATETIME DEFAULT NULL,
+  `failure_reason` VARCHAR(255) DEFAULT NULL,
+  `notes` TEXT DEFAULT NULL,
+  `created_by` INT UNSIGNED DEFAULT NULL,
+  `created_at` DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+  `updated_at` DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
+  PRIMARY KEY (`id`),
+  KEY `idx_deliveries_order` (`order_id`),
+  KEY `idx_deliveries_kind_status` (`kind`, `status`),
+  KEY `idx_deliveries_scheduled_date` (`scheduled_date`),
+  KEY `idx_deliveries_assigned_to` (`assigned_to`),
+  CONSTRAINT `fk_delivery_order` FOREIGN KEY (`order_id`) REFERENCES `orders` (`id`) ON DELETE CASCADE,
+  CONSTRAINT `fk_delivery_zone` FOREIGN KEY (`zone_id`) REFERENCES `delivery_zones` (`id`) ON DELETE SET NULL,
+  CONSTRAINT `fk_delivery_rider` FOREIGN KEY (`assigned_to`) REFERENCES `users` (`id`) ON DELETE SET NULL,
+  CONSTRAINT `fk_delivery_created_by` FOREIGN KEY (`created_by`) REFERENCES `users` (`id`) ON DELETE SET NULL
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
+-- 16. delivery_events — timestamped delivery status history (public-safe: status + time only)
+CREATE TABLE IF NOT EXISTS `delivery_events` (
+  `id` BIGINT UNSIGNED NOT NULL AUTO_INCREMENT,
+  `delivery_id` INT UNSIGNED NOT NULL,
+  `status` VARCHAR(30) NOT NULL,
+  `note` VARCHAR(255) DEFAULT NULL,
+  `changed_by` INT UNSIGNED DEFAULT NULL,
+  `changed_at` DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+  PRIMARY KEY (`id`),
+  KEY `idx_de_delivery` (`delivery_id`),
+  CONSTRAINT `fk_de_delivery` FOREIGN KEY (`delivery_id`) REFERENCES `deliveries` (`id`) ON DELETE CASCADE,
+  CONSTRAINT `fk_de_user` FOREIGN KEY (`changed_by`) REFERENCES `users` (`id`) ON DELETE SET NULL
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
 
 -- 13. audit_logs — important user actions for compliance/debugging
@@ -365,8 +438,18 @@ INSERT IGNORE INTO `addons` (`id`, `code`, `name`, `description`, `price`, `type
 (3, 'rush', 'Rush Processing', '25% surcharge for priority handling', 25.00, 'percent', 1, 3);
 
 -- Business settings (singleton row)
-INSERT IGNORE INTO `business_settings` (`id`, `shop_name`, `address`, `phone`, `email`) VALUES
-(1, 'LabadaKo', '123 Laundry St., Barangay Clean, Manila', '+63 9XX XXX XXXX', 'hello@labadako.ph');
+INSERT IGNORE INTO `business_settings`
+  (`id`, `shop_name`, `address`, `phone`, `email`,
+   `delivery_enabled`, `delivery_municipality`, `delivery_slots`, `delivery_instructions`)
+VALUES
+  (1, 'LabadaKo', '123 Laundry St., Barangay Clean, Manila', '+63 9XX XXX XXXX', 'hello@labadako.ph',
+   1, 'Your Municipality',
+   '["8:00 AM - 12:00 PM","1:00 PM - 5:00 PM","6:00 PM - 8:00 PM"]',
+   'We deliver within the covered zones only. Please have the laundry ready at the scheduled time.');
+
+-- Placeholder delivery zone (edit in Settings → Delivery)
+INSERT IGNORE INTO `delivery_zones` (`id`, `name`, `fee`, `eta_text`, `active`, `sort_order`) VALUES
+(1, 'Zone 1', 50.00, '2-3 days', 1, 1);
 
 -- Note: Users, customers, orders, payments, audit_logs seeded by seed script
 -- to allow password hashing and claim number generation logic

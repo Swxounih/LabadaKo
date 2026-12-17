@@ -160,6 +160,12 @@ export function Orders() {
   const handleAdvance = (order) => {
     const next = getNextStatus(order.status);
     if (!next) return;
+    // Pickup requests must be weighed before washing: open the drawer so the
+    // pickup leg can record the weight (and price) instead of failing the API.
+    if (next === 'washing' && (order.weightKg === null || order.weightKg === undefined)) {
+      setSelected(order);
+      return;
+    }
     // Hand over requires full payment first: open the drawer so staff
     // collect payment there instead of failing on the claim gate.
     if (next === 'claimed' && !order.paid) {

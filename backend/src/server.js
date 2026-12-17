@@ -8,7 +8,7 @@ const cors = require('cors');
 const cookieParser = require('cookie-parser');
 const session = require('express-session');
 const path = require('path');
-const { testConnection, ensureXenditPaymentSchema } = require('./config/database');
+const { testConnection, ensureXenditPaymentSchema, ensureDeliverySchema } = require('./config/database');
 const { createApiRouter } = require('./routes');
 const { errorHandler, notFound } = require('./middleware/errorHandler');
 
@@ -118,6 +118,13 @@ async function start() {
       await ensureXenditPaymentSchema();
     } catch (schemaError) {
       console.error('✗ Xendit payment schema check failed (QR payments unavailable):', schemaError.message);
+    }
+
+    // Apply pickup & delivery schema if missing (idempotent, non-fatal).
+    try {
+      await ensureDeliverySchema();
+    } catch (schemaError) {
+      console.error('✗ Pickup & delivery schema check failed (delivery unavailable):', schemaError.message);
     }
 
     // Create and start app

@@ -30,6 +30,9 @@ router.get('/:id/events', validateId(), orderController.streamStatus);
 // PATCH /api/orders/:id/status - Advance order status
 router.patch('/:id/status', validateId(), requireJsonObject, orderController.updateStatus);
 
+// POST /api/orders/:id/weigh - Record pickup weight (pending-price pickup orders)
+router.post('/:id/weigh', validateId(), requireJsonObject, orderController.weigh);
+
 // POST /api/orders/:id/payments - Record a payment
 router.post('/:id/payments', validateId(), requireJsonObject, orderController.recordPayment);
 

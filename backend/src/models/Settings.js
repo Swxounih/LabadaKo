@@ -3,12 +3,29 @@
  * Handles business_settings (singleton table)
  */
 const { queryOne, execute } = require('../config/database');
+const { DEFAULT_DELIVERY_SLOTS } = require('../utils/delivery');
 
 const SETTINGS_COLUMNS = `
   id, shop_name, address, phone, email,
   hours_monday, hours_tuesday, hours_wednesday, hours_thursday, hours_friday, hours_saturday, hours_sunday,
-  timezone, currency, receipt_footer, updated_at
+  timezone, currency, receipt_footer,
+  delivery_enabled, delivery_municipality, delivery_slots, delivery_instructions, updated_at
 `;
+
+function parseSlots(raw) {
+  if (!raw) return [...DEFAULT_DELIVERY_SLOTS];
+  if (Array.isArray(raw)) return raw;
+  try {
+    const parsed = JSON.parse(raw);
+    if (Array.isArray(parsed)) {
+      const cleaned = parsed.map((s) => String(s).trim()).filter(Boolean);
+      return cleaned.length ? cleaned : [...DEFAULT_DELIVERY_SLOTS];
+    }
+  } catch {
+    // fall through to default
+  }
+  return [...DEFAULT_DELIVERY_SLOTS];
+}
 
 /**
  * Convert settings row
@@ -33,6 +50,12 @@ function toSettings(row) {
     timezone: row.timezone,
     currency: row.currency,
     receiptFooter: row.receipt_footer,
+    deliveryEnabled: row.delivery_enabled === undefined || row.delivery_enabled === null
+      ? true
+      : Boolean(row.delivery_enabled),
+    deliveryMunicipality: row.delivery_municipality || 'Your Municipality',
+    deliverySlots: parseSlots(row.delivery_slots),
+    deliveryInstructions: row.delivery_instructions || '',
     updatedAt: row.updated_at,
   };
 }
@@ -52,7 +75,8 @@ async function updateSettings(updates) {
   const allowed = [
     'shop_name', 'address', 'phone', 'email',
     'hours_monday', 'hours_tuesday', 'hours_wednesday', 'hours_thursday', 'hours_friday', 'hours_saturday', 'hours_sunday',
-    'timezone', 'currency', 'receipt_footer'
+    'timezone', 'currency', 'receipt_footer',
+    'delivery_enabled', 'delivery_municipality', 'delivery_slots', 'delivery_instructions'
   ];
 
   const set = [];
@@ -69,10 +93,31 @@ async function updateSettings(updates) {
 
   for (const [key, value] of Object.entries(flattened)) {
     const dbKey = key.replace(/([A-Z])/g, '_$1').toLowerCase();
-    if (allowed.includes(dbKey)) {
-      set.push(`${dbKey} = ?`);
-      params.push(value);
+    if (!allowed.includes(dbKey)) continue;
+
+    let dbValue = value;
+    if (dbKey === 'delivery_enabled') {
+      dbValue = value ? 1 : 0;
+    } else if (dbKey === 'delivery_slots') {
+      let slots = value;
+      if (typeof slots === 'string') {
+        try {
+          slots = JSON.parse(slots);
+        } catch {
+          slots = String(slots).split(',').map((s) => s.trim());
+        }
+      }
+      if (!Array.isArray(slots)) slots = [];
+      const cleaned = slots.map((s) => String(s).trim()).filter(Boolean);
+      dbValue = JSON.stringify(cleaned.length ? cleaned : DEFAULT_DELIVERY_SLOTS);
+    } else if (dbKey === 'delivery_municipality') {
+      dbValue = String(value || '').trim() || 'Your Municipality';
+    } else if (dbKey === 'delivery_instructions') {
+      dbValue = value ? String(value) : null;
     }
+
+    set.push(`${dbKey} = ?`);
+    params.push(dbValue);
   }
 
   if (set.length === 0) return getSettings();
@@ -116,4 +161,5 @@ module.exports = {
   getHoursForDay,
   isOpenOnDay,
   toSettings,
+  parseSlots,
 };

@@ -4,9 +4,13 @@
  * Knows the rules, never SQL, never req/res
  */
 const Order = require('../models/Order');
+const Delivery = require('../models/Delivery');
+const { attachOrderDetails } = require('./orderDetails');
+const { createDeliveryService } = require('./deliveryService');
 const { STATUSES, isValidTransition } = require('../utils/status');
 const { badRequest, notFound } = require('../middleware/errorHandler');
 const { round2 } = require('../utils/pricing');
+const { includesPickup } = require('../utils/delivery');
 const { publishOrder } = require('../realtime/orderEvents');
 
 const PAYMENT_METHODS = ['cash', 'ewallet', 'bank_transfer', 'card', 'other'];
@@ -16,20 +20,10 @@ const PAYMENT_METHODS = ['cash', 'ewallet', 'bank_transfer', 'card', 'other'];
  * @returns {Object} Order service methods
  */
 function createOrderService() {
-  /**
-   * Attach history and addons to order object
-   * @param {Object} order - Order object
-   * @returns {Promise<Object>} Order with history and addons
-   */
+  const deliveryService = createDeliveryService();
+
   async function withDetails(order) {
-    if (!order) return null;
-    const [history, addons, payments] = await Promise.all([
-      Order.getOrderStatusHistory(order.id),
-      Order.getOrderAddons(order.id),
-      Order.getOrderPayments(order.id),
-    ]);
-    const paidAmount = round2(payments.reduce((sum, p) => sum + (Number(p.amount) || 0), 0));
-    return { ...order, history, addons, payments, paidAmount };
+    return attachOrderDetails(order);
   }
 
   return {
@@ -47,6 +41,7 @@ function createOrderService() {
         walkinPhone = null,
         serviceId,
         userId,
+        fulfillmentType = 'dropoff',
         weightKg,
         rush = false,
         addonIds = [],
@@ -71,9 +66,30 @@ function createOrderService() {
         normalizedWalkinPhone = digits;
       }
 
+      if (!serviceId) throw badRequest('Service is required');
+      if (!userId) throw badRequest('User ID is required');
+
+      // Validate fulfillment/delivery legs (zone, address, date, slot)
+      const prepared = await deliveryService.prepareOrderLegs(input);
+      const effectiveFulfillment = prepared.fulfillmentType;
+      const pickupFlow = includesPickup(effectiveFulfillment);
+
+      // Pickup orders are weighed at the doorstep (no weight estimate at intake)
+      let normalizedWeight = null;
+      if (pickupFlow && (weightKg === undefined || weightKg === null || weightKg === '')) {
+        normalizedWeight = null;
+      } else {
+        if (!weightKg || Number(weightKg) <= 0) throw badRequest('Weight must be greater than 0');
+        normalizedWeight = Number(weightKg);
+      }
+      const pendingPrice = normalizedWeight === null;
+
       // Upfront payment collected at intake (recorded atomically with the order)
       let normalizedInitialPayment = null;
       if (initialPayment) {
+        if (pendingPrice) {
+          throw badRequest('Upfront payment is not available until the pickup weight is recorded');
+        }
         const method = initialPayment.method || 'cash';
         if (!PAYMENT_METHODS.includes(method)) {
           throw badRequest(`Invalid payment method: ${method}`);
@@ -88,9 +104,6 @@ function createOrderService() {
         }
         normalizedInitialPayment = { tenderedAmount, method, reference };
       }
-      if (!serviceId) throw badRequest('Service is required');
-      if (!userId) throw badRequest('User ID is required');
-      if (!weightKg || weightKg <= 0) throw badRequest('Weight must be greater than 0');
 
       const order = await Order.createOrder({
         customerId,
@@ -100,10 +113,13 @@ function createOrderService() {
         walkinPhone: normalizedWalkinPhone,
         serviceId,
         userId,
-        weightKg: Number(weightKg),
+        fulfillmentType: effectiveFulfillment,
+        deliveryFee: prepared.deliveryFee,
+        deliveries: prepared.legs,
+        weightKg: normalizedWeight,
         rush: !!rush,
         addonIds,
-        paid: !!paid,
+        paid: pendingPrice ? false : !!paid,
         notes,
         initialPayment: normalizedInitialPayment
       });
@@ -121,9 +137,9 @@ function createOrderService() {
     },
 
     /**
-     * Get order by ID (staff view - includes history and addons)
+     * Get order by ID (staff view - includes history, addons, deliveries)
      * @param {number} id - Order ID
-     * @returns {Promise<Object>} Order with history and addons
+     * @returns {Promise<Object>} Order with details
      */
     async getById(id) {
       const order = await Order.findById(id);
@@ -142,9 +158,9 @@ function createOrderService() {
     },
 
     /**
-     * Get order by claim number (public view - includes history and addons)
+     * Get order by claim number (public view - includes details; controller whitens)
      * @param {string} claimNo - Claim number
-     * @returns {Promise<Object>} Order with history and addons
+     * @returns {Promise<Object>} Order with details
      */
     async getByClaimNo(claimNo) {
       const order = await Order.findByClaimNo(claimNo);
@@ -169,6 +185,18 @@ function createOrderService() {
 
       if (!isValidTransition(order.status, status)) {
         throw badRequest(`Cannot change status from ${order.status} to ${status}`);
+      }
+
+      // Pickup requests have no price until the rider records the actual weight
+      if (status === 'washing' && order.weightKg === null) {
+        throw badRequest('Record the weight at pickup before starting washing');
+      }
+
+      if (status === 'claimed') {
+        const openReturn = await Delivery.findOpenReturnLeg(id);
+        if (openReturn) {
+          throw badRequest('This order is delivered back — mark the return delivery as delivered instead');
+        }
       }
 
       // Pay-before-release: an order can only be claimed once fully paid.
@@ -211,6 +239,10 @@ function createOrderService() {
 
       const order = await Order.findById(orderId);
       if (!order) throw notFound('Order not found');
+
+      if (order.weightKg === null) {
+        throw badRequest('Price is pending until the pickup weight is recorded');
+      }
 
       const existingPayments = await Order.getOrderPayments(orderId);
       const paidSoFar = existingPayments.reduce((sum, p) => sum + (Number(p.amount) || 0), 0);

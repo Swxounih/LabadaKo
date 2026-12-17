@@ -105,9 +105,13 @@ module.exports = {
         return res.status(401).json({ error: 'Not authenticated' });
       }
 
-      const { givenName, middleName, surname } = req.body;
+      const { givenName, middleName, surname, phone } = req.body;
       const updates = {};
 
+      if (phone !== undefined) {
+        const cleaned = String(phone || '').replace(/\s+/g, '').slice(0, 20);
+        updates.phone = cleaned || null;
+      }
       if (givenName !== undefined) {
         if (!String(givenName).trim()) return next(badRequest('Given name is required'));
         updates.givenName = String(givenName).trim();

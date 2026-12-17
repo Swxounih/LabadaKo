@@ -1,60 +1,53 @@
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import { Link, useNavigate } from 'react-router-dom';
 import {
   ArrowRight,
   Check,
   Clock,
   Droplets,
+  Mail,
+  MapPin,
   Package,
+  Phone,
   Search,
   ShieldCheck,
   Shirt,
   Sparkles,
+  Truck,
   WashingMachine,
 } from 'lucide-react';
 import { Button, Logo } from '../components/ui';
+import { catalogApi } from '../services/api';
+import { formatPeso } from '../utils';
 import heroBg from '../assets/landing/hero-bg.jpg';
 import servicesBg from '../assets/landing/services-bg.jpg';
 import trackBg from '../assets/landing/track-bg.jpg';
 
-const services = [
-  {
-    key: 'wash_dry_fold',
-    label: 'Wash, Dry & Fold',
-    description: 'The full service: washed, machine dried, and folded into a neat stack.',
-    price: 60,
+const SERVICE_META = {
+  wash_dry_fold: {
     icon: Shirt,
+    description: 'The full service: washed, machine dried, and folded into a neat stack.',
     popular: true,
   },
-  {
-    key: 'wash_dry',
-    label: 'Wash & Dry',
-    description: 'Washed and dried. We hand it back ready for your own folding.',
-    price: 45,
+  wash_dry: {
     icon: WashingMachine,
+    description: 'Washed and dried. We hand it back ready for your own folding.',
   },
-  {
-    key: 'wash_only',
-    label: 'Wash Only',
-    description: 'A clean wash cycle, for clothes you would rather dry at home.',
-    price: 30,
+  wash_only: {
     icon: Droplets,
+    description: 'A clean wash cycle, for clothes you would rather dry at home.',
   },
-  {
-    key: 'dry_clean',
-    label: 'Dry Clean',
-    description: 'Careful dry cleaning for delicate garments, suits, and formal wear.',
-    price: 120,
+  dry_clean: {
     icon: Sparkles,
+    description: 'Careful dry cleaning for delicate garments, suits, and formal wear.',
   },
-  {
-    key: 'ironing',
-    label: 'Ironing Only',
-    description: 'Crisp, pressed clothes without another wash.',
-    price: 40,
+  ironing: {
     icon: Package,
+    description: 'Crisp, pressed clothes without another wash.',
   },
-];
+};
+
+const DAY_ORDER = ['monday', 'tuesday', 'wednesday', 'thursday', 'friday', 'saturday', 'sunday'];
 
 const steps = [
   {
@@ -70,29 +63,64 @@ const steps = [
     description: 'Your order is marked ready and waits on the shelf under your claim number.',
   },
   {
-    title: 'Pick up',
-    description: 'Show the stub, pay if you have not yet, and take home clean laundry.',
+    title: 'Pick up or delivery',
+    description: 'Show the stub and take home clean laundry — or let a rider bring it back.',
   },
-];
-
-const addons = [
-  { label: 'Fabric conditioner', price: 15 },
-  { label: 'Stain treatment', price: 25 },
-  { label: 'Extra detergent', price: 10 },
 ];
 
 /**
  * Landing — the public face of the shop. Fresh, factual, and easy to act on.
+ * Services, add-ons, shop info, and delivery coverage all come from the live
+ * catalog and public shop info so the page never drifts from Settings.
  */
 export function Landing() {
   const navigate = useNavigate();
   const [claimNo, setClaimNo] = useState('');
+  const [catalog, setCatalog] = useState(null);
+  const [info, setInfo] = useState(null);
+
+  useEffect(() => {
+    let active = true;
+    catalogApi
+      .getServices()
+      .then((data) => {
+        if (active) setCatalog(data);
+      })
+      .catch(() => {});
+    catalogApi
+      .getPublicInfo()
+      .then((data) => {
+        if (active) setInfo(data);
+      })
+      .catch(() => {});
+    return () => {
+      active = false;
+    };
+  }, []);
 
   const handleTrack = (event) => {
     event.preventDefault();
     const trimmed = claimNo.trim().toUpperCase();
     navigate(trimmed ? `/track?c=${encodeURIComponent(trimmed)}` : '/track');
   };
+
+  const services = catalog?.services || [];
+  const addons = catalog?.addons || [];
+  const minKg = catalog?.minKg || 3;
+  const rushSurcharge = catalog?.rushSurcharge ?? 0.25;
+  const startingPrice = services.length
+    ? Math.min(...services.map((s) => Number(s.pricePerKg) || 0))
+    : null;
+
+  const deliveryEnabled = info?.deliveryEnabled === true;
+  const zones = deliveryEnabled ? info?.zones || [] : [];
+  const slots = deliveryEnabled ? info?.deliverySlots || [] : [];
+  const shopName = info?.shopName || 'LabadaKo';
+  const openDays = info?.hours
+    ? DAY_ORDER.map((day) => ({ day, hours: info.hours[day] })).filter(
+        (entry) => entry.hours && entry.hours.toUpperCase() !== 'CLOSED'
+      )
+    : [];
 
   return (
     <div className="min-h-screen bg-cotton">
@@ -116,6 +144,14 @@ export function Landing() {
             >
               How it works
             </a>
+            {deliveryEnabled && (
+              <a
+                href="#delivery"
+                className="hidden rounded-field px-3 py-2 text-[13px] font-medium text-ink-2 transition-colors hover:bg-cloth-2 hover:text-ink md:inline-flex"
+              >
+                Delivery
+              </a>
+            )}
             <Link
               to="/track"
               className="rounded-field px-3 py-2 text-[13px] font-medium text-ink-2 transition-colors hover:bg-cloth-2 hover:text-ink"
@@ -149,7 +185,7 @@ export function Landing() {
             <div className="animate-rise">
               <p className="inline-flex items-center gap-2 rounded-full border border-brand-line bg-brand-soft px-3 py-1 text-[11.5px] font-medium text-brand">
                 <span className="h-1.5 w-1.5 rounded-full bg-brand" aria-hidden="true" />
-                Laundry service · Metro Manila
+                Laundry service{info?.deliveryMunicipality ? ` · ${info.deliveryMunicipality}` : ''}
               </p>
 
               <h1 className="mt-5 font-display text-[38px] leading-[1.04] tracking-[-0.02em] text-ink sm:text-[52px]">
@@ -184,12 +220,18 @@ export function Landing() {
                 </li>
                 <li className="inline-flex items-center gap-1.5">
                   <Check className="h-3.5 w-3.5 text-ready" aria-hidden="true" />
-                  3 kg minimum per load
+                  {minKg} kg minimum per load
                 </li>
                 <li className="inline-flex items-center gap-1.5">
                   <Check className="h-3.5 w-3.5 text-ready" aria-hidden="true" />
                   Pay upfront or on pickup
                 </li>
+                {deliveryEnabled && (
+                  <li className="inline-flex items-center gap-1.5">
+                    <Truck className="h-3.5 w-3.5 text-ready" aria-hidden="true" />
+                    Pickup &amp; delivery available
+                  </li>
+                )}
               </ul>
             </div>
 
@@ -268,9 +310,12 @@ export function Landing() {
           <div className="mx-auto grid w-full max-w-6xl grid-cols-2 divide-line px-4 sm:grid-cols-4 sm:divide-x sm:px-6">
             {[
               { value: '24h', label: 'Standard turnaround' },
-              { value: '₱30', label: 'Starting price per kg' },
-              { value: '3 kg', label: 'Minimum per load' },
-              { value: '+25%', label: 'Rush, when you need it' },
+              {
+                value: startingPrice !== null ? formatPeso(startingPrice).replace(/\.00$/, '') : '—',
+                label: 'Starting price per kg',
+              },
+              { value: `${minKg} kg`, label: 'Minimum per load' },
+              { value: `+${Math.round(rushSurcharge * 100)}%`, label: 'Rush, when you need it' },
             ].map((fact) => (
               <div key={fact.label} className="px-2 py-5 text-center sm:px-6">
                 <p className="tnum font-display text-[24px] leading-none text-brand">{fact.value}</p>
@@ -299,32 +344,50 @@ export function Landing() {
                 Pick how much of the job you want to keep.
               </h2>
               <p className="mt-3 text-[14px] leading-relaxed text-muted">
-                Every price is per kilogram, with a 3 kg minimum. No weighing surprises at the counter.
+                Every price is per kilogram, with a {minKg} kg minimum. No weighing surprises at the counter.
               </p>
             </div>
 
             <div className="mt-8 grid gap-3 sm:grid-cols-2 lg:grid-cols-3">
-              {services.map((service) => (
-                <article
-                  key={service.key}
-                  className="group relative flex flex-col rounded-panel border border-line bg-cloth p-5 shadow-panel transition-colors hover:border-line-strong"
-                >
-                  {service.popular && (
-                    <span className="absolute right-4 top-4 rounded-full bg-ticket-soft px-2 py-0.5 text-[10px] font-semibold text-ticket">
-                      Most chosen
-                    </span>
-                  )}
-                  <span className="flex h-10 w-10 items-center justify-center rounded-full bg-brand-soft text-brand">
-                    <service.icon className="h-4.5 w-4.5" strokeWidth={1.8} aria-hidden="true" />
-                  </span>
-                  <h3 className="mt-4 text-[16px] font-semibold text-ink">{service.label}</h3>
-                  <p className="mt-1 flex-1 text-[13px] leading-relaxed text-muted">{service.description}</p>
-                  <p className="mt-4 flex items-baseline gap-1.5">
-                    <span className="tnum font-display text-[24px] leading-none text-ink">₱{service.price}</span>
-                    <span className="text-[12px] text-muted">/ kg</span>
-                  </p>
-                </article>
-              ))}
+              {services.length === 0 ? (
+                <p className="rounded-panel border border-dashed border-line bg-cloth px-5 py-6 text-[13px] text-muted">
+                  Catalog is loading… prices appear here as soon as the shop services are available.
+                </p>
+              ) : (
+                services.map((service) => {
+                  const meta = SERVICE_META[service.code] || {
+                    icon: Shirt,
+                    description: 'Washed and cared for by the kilo — priced on your weighed bag.',
+                  };
+                  const Icon = meta.icon;
+                  return (
+                    <article
+                      key={service.id ?? service.code}
+                      className="group relative flex flex-col rounded-panel border border-line bg-cloth p-5 shadow-panel transition-colors hover:border-line-strong"
+                    >
+                      {meta.popular && (
+                        <span className="absolute right-4 top-4 rounded-full bg-ticket-soft px-2 py-0.5 text-[10px] font-semibold text-ticket">
+                          Most chosen
+                        </span>
+                      )}
+                      <span className="flex h-10 w-10 items-center justify-center rounded-full bg-brand-soft text-brand">
+                        <Icon className="h-4.5 w-4.5" strokeWidth={1.8} aria-hidden="true" />
+                      </span>
+                      <h3 className="mt-4 text-[16px] font-semibold text-ink">{service.name}</h3>
+                      <p className="mt-1 flex-1 text-[13px] leading-relaxed text-muted">{meta.description}</p>
+                      <p className="mt-4 flex items-baseline gap-1.5">
+                        <span className="tnum font-display text-[24px] leading-none text-ink">
+                          {formatPeso(service.pricePerKg).replace(/\.00$/, '')}
+                        </span>
+                        <span className="text-[12px] text-muted">/ kg</span>
+                      </p>
+                      {service.minKg && Number(service.minKg) !== Number(minKg) && (
+                        <p className="mt-1 text-[11.5px] text-muted">{service.minKg} kg minimum</p>
+                      )}
+                    </article>
+                  );
+                })
+              )}
 
               <article className="flex flex-col justify-between rounded-panel border border-brand-line bg-brand-soft p-5">
                 <div>
@@ -332,17 +395,25 @@ export function Landing() {
                   <p className="mt-1 text-[13px] leading-relaxed text-brand/80">
                     Small extras, added to the same ticket.
                   </p>
-                  <ul className="mt-3 space-y-1.5 text-[12.5px] text-brand">
-                    {addons.map((addon) => (
-                      <li key={addon.label} className="flex justify-between gap-3">
-                        <span>{addon.label}</span>
-                        <span className="tnum font-medium">+₱{addon.price}</span>
-                      </li>
-                    ))}
-                  </ul>
+                  {addons.length ? (
+                    <ul className="mt-3 space-y-1.5 text-[12.5px] text-brand">
+                      {addons.map((addon) => (
+                        <li key={addon.id ?? addon.code} className="flex justify-between gap-3">
+                          <span>{addon.name}</span>
+                          <span className="tnum font-medium">
+                            {addon.type === 'percent'
+                              ? `+${Number(addon.price)}%`
+                              : `+${formatPeso(addon.price).replace(/\.00$/, '')}`}
+                          </span>
+                        </li>
+                      ))}
+                    </ul>
+                  ) : (
+                    <p className="mt-3 text-[12.5px] text-brand/70">No add-ons configured right now.</p>
+                  )}
                 </div>
                 <p className="mt-4 text-[11.5px] leading-snug text-brand/70">
-                  Add ₱15–₱25 per load. Rush service adds 25% to the base wash price.
+                  Rush service adds {Math.round(rushSurcharge * 100)}% to the base wash price.
                 </p>
               </article>
             </div>
@@ -383,6 +454,79 @@ export function Landing() {
           </div>
         </section>
 
+        {/* Delivery coverage (only when enabled) */}
+        {deliveryEnabled && (
+          <section id="delivery" className="scroll-mt-20 border-b border-line bg-cloth">
+            <div className="mx-auto w-full max-w-6xl px-4 py-14 sm:px-6 lg:py-16">
+              <div className="grid gap-10 lg:grid-cols-[0.9fr_1.1fr] lg:items-start">
+                <div>
+                  <p className="text-[11.5px] font-semibold uppercase tracking-[0.16em] text-muted">Pickup &amp; delivery</p>
+                  <h2 className="mt-2 font-display text-[30px] leading-tight text-ink sm:text-[36px]">
+                    We can come to you in {info.deliveryMunicipality || 'our municipality'}.
+                  </h2>
+                  <p className="mt-3 max-w-md text-[14px] leading-relaxed text-muted">
+                    Pick a date and a time window when booking. A rider collects the bag — the actual weight is
+                    recorded at your door — and another leg brings the clean laundry back when it is ready.
+                  </p>
+                  {slots.length > 0 && (
+                    <div className="mt-5">
+                      <p className="text-[12px] font-semibold uppercase tracking-[0.1em] text-muted">Delivery windows</p>
+                      <ul className="mt-2 flex flex-wrap gap-2">
+                        {slots.map((slot) => (
+                          <li
+                            key={slot}
+                            className="rounded-full border border-line bg-cloth-2/60 px-2.5 py-1 text-[12px] text-ink-2"
+                          >
+                            {slot}
+                          </li>
+                        ))}
+                      </ul>
+                    </div>
+                  )}
+                  {info.deliveryInstructions && (
+                    <p className="mt-4 rounded-panel border border-brand-line bg-brand-soft/50 px-4 py-3 text-[12.5px] leading-relaxed text-brand">
+                      {info.deliveryInstructions}
+                    </p>
+                  )}
+                </div>
+
+                <div>
+                  <p className="text-[12px] font-semibold uppercase tracking-[0.1em] text-muted">Covered zones</p>
+                  {zones.length ? (
+                    <ul className="mt-3 grid gap-2 sm:grid-cols-2">
+                      {zones.map((zone) => (
+                        <li
+                          key={zone.id}
+                          className="flex items-start justify-between gap-3 rounded-panel border border-line bg-cloth-2/40 px-4 py-3"
+                        >
+                          <div className="min-w-0">
+                            <p className="flex items-center gap-1.5 text-[13.5px] font-semibold text-ink">
+                              <MapPin className="h-3.5 w-3.5 shrink-0 text-brand" aria-hidden="true" />
+                              {zone.name}
+                            </p>
+                            {zone.etaText && <p className="mt-0.5 text-[12px] text-muted">{zone.etaText}</p>}
+                          </div>
+                          <p className="tnum shrink-0 text-right text-[13.5px] font-semibold text-ink">
+                            {formatPeso(zone.fee)}
+                            <span className="block text-[10.5px] font-normal text-muted">per leg</span>
+                          </p>
+                        </li>
+                      ))}
+                    </ul>
+                  ) : (
+                    <p className="mt-3 rounded-panel border border-dashed border-line bg-cloth-2/40 px-4 py-4 text-[13px] text-muted">
+                      Delivery zones are being set up. Ask at the counter for covered areas.
+                    </p>
+                  )}
+                  <p className="mt-3 text-[12px] leading-relaxed text-muted">
+                    Fees are flat per leg: pickup + delivery is charged once per trip. Cash on delivery is accepted.
+                  </p>
+                </div>
+              </div>
+            </div>
+          </section>
+        )}
+
         {/* Track band */}
         <section className="relative overflow-hidden border-b border-line bg-cotton text-ink">
           {/* TEMP background: replace src/assets/landing/track-bg.jpg to change (same filename). */}
@@ -404,8 +548,8 @@ export function Landing() {
                 Know where your laundry is.
               </h2>
               <p className="mt-3 max-w-md text-[14px] leading-relaxed text-muted">
-                Enter the claim number from your stub. We will tell you whether it is waiting, washing, or ready
-                on the shelf.
+                Enter the claim number from your stub. We will tell you whether it is waiting, washing, ready
+                on the shelf, or on the way back to you.
               </p>
             </div>
 
@@ -460,7 +604,7 @@ export function Landing() {
               {
                 icon: Clock,
                 title: 'Rush when it matters',
-                body: 'Same-day service is available for a 25% surcharge, arranged at drop-off.',
+                body: `Same-day service is available for a ${Math.round(rushSurcharge * 100)}% surcharge, arranged at drop-off.`,
               },
             ].map((item) => (
               <article key={item.title} className="rounded-panel border border-line bg-cloth p-5">
@@ -474,26 +618,69 @@ export function Landing() {
       </main>
 
       <footer className="border-t border-line bg-cloth">
-        <div className="mx-auto flex w-full max-w-6xl flex-col gap-4 px-4 py-8 sm:flex-row sm:items-center sm:justify-between sm:px-6">
-          <div>
-            <Logo />
-            <p className="mt-2 text-[12px] text-muted">Wash, dry, fold — and know where it is.</p>
+        <div className="mx-auto w-full max-w-6xl px-4 py-8 sm:px-6">
+          <div className="flex flex-col gap-6 sm:flex-row sm:items-start sm:justify-between">
+            <div>
+              <Logo />
+              <p className="mt-2 text-[12px] text-muted">Wash, dry, fold — and know where it is.</p>
+              <ul className="mt-3 space-y-1 text-[12.5px] text-muted">
+                {info?.address && (
+                  <li className="flex items-start gap-2">
+                    <MapPin className="mt-0.5 h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+                    <span>{info.address}</span>
+                  </li>
+                )}
+                {info?.phone && (
+                  <li className="flex items-center gap-2">
+                    <Phone className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+                    <a href={`tel:${info.phone}`} className="hover:text-ink">
+                      {info.phone}
+                    </a>
+                  </li>
+                )}
+                {info?.email && (
+                  <li className="flex items-center gap-2">
+                    <Mail className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+                    <a href={`mailto:${info.email}`} className="hover:text-ink">
+                      {info.email}
+                    </a>
+                  </li>
+                )}
+              </ul>
+            </div>
+
+            <div className="flex flex-col gap-4 sm:items-end">
+              <nav className="flex flex-wrap items-center gap-4 text-[12.5px] text-muted" aria-label="Footer">
+                <a href="#services" className="hover:text-ink">
+                  Services
+                </a>
+                {deliveryEnabled && (
+                  <a href="#delivery" className="hover:text-ink">
+                    Delivery
+                  </a>
+                )}
+                <Link to="/track" className="hover:text-ink">
+                  Track order
+                </Link>
+                <Link to="/dashboard" className="hover:text-ink">
+                  Staff
+                </Link>
+              </nav>
+              {openDays.length > 0 && (
+                <dl className="grid grid-cols-[auto_1fr] gap-x-3 gap-y-0.5 text-[12px] text-muted sm:text-right">
+                  {openDays.map((entry) => (
+                    <div key={entry.day} className="contents">
+                      <dt className="capitalize text-muted">{entry.day}</dt>
+                      <dd className="tnum text-ink-2">{entry.hours}</dd>
+                    </div>
+                  ))}
+                </dl>
+              )}
+              <p className="text-[12px] text-muted">
+                © {new Date().getFullYear()} {shopName}
+              </p>
+            </div>
           </div>
-          <nav className="flex flex-wrap items-center gap-4 text-[12.5px] text-muted" aria-label="Footer">
-            <a href="#services" className="hover:text-ink">
-              Services
-            </a>
-            <Link to="/track" className="hover:text-ink">
-              Track order
-            </Link>
-            <Link to="/dashboard" className="hover:text-ink">
-              Staff
-            </Link>
-            <span className="text-line-strong" aria-hidden="true">
-              ·
-            </span>
-            <span>© {new Date().getFullYear()} LabadaKo</span>
-          </nav>
         </div>
       </footer>
     </div>

@@ -143,16 +143,20 @@ Enforcement note: `requireRole('OWNER')` is applied to the employees and setting
 | `walkin_phone` | `VARCHAR(20)` | NULL | |
 | `service_id` | `TINYINT UNSIGNED` | NOT NULL, FK → `services.id` ON DELETE RESTRICT | |
 | `user_id` | `INT UNSIGNED` | NOT NULL, FK → `users.id` ON DELETE RESTRICT | Creating staff member |
-| `weight_kg` | `DECIMAL(6,2)` | NOT NULL | Actual weight (billing minimum applied in pricing, caveat above) |
+| `fulfillment_type` | `ENUM('dropoff','pickup','delivery','pickup_and_delivery')` | NOT NULL, default `dropoff` | Added with pickup & delivery |
+| `weight_kg` | `DECIMAL(6,2)` | NULL | Actual weight (billing minimum applied in pricing). NULL = pickup order awaiting the rider's doorstep weigh-in; such orders carry zero prices until weighed |
 | `rush` | `TINYINT(1)` | NOT NULL, default 0 | |
-| `base_price`, `addon_total`, `rush_fee`, `total` | `DECIMAL(10,2)` | NOT NULL | **Price snapshots at order time** — later catalog edits do not rewrite history |
+| `base_price`, `addon_total`, `rush_fee`, `delivery_fee`, `total` | `DECIMAL(10,2)` | NOT NULL | **Price snapshots at order time** — later catalog edits do not rewrite history. `delivery_fee` is the sum of snapshotted leg fees |
+| `weighed_at` / `weighed_by` | `DATETIME` / `INT UNSIGNED` FK → `users.id` ON DELETE SET NULL | NULL | Set when a pending pickup order's weight/price is recorded |
 | `paid` | `TINYINT(1)` | NOT NULL, default 0 | Derived from `payments` coverage (pay-before-release gate on claim); retained as the reporting flag |
 | `status` | `ENUM('received','washing','ready','claimed')` | NOT NULL, default `received` | |
 | `notes` | `TEXT` | NULL | |
 | `created_at` | `DATETIME` | NOT NULL, default CURRENT_TIMESTAMP | Set by app on insert |
 | `ready_at` / `claimed_at` | `DATETIME` | NULL | Set by app on transition |
 
-Indexes: `uk_claim_no` (unique), `idx_customer_id`, `idx_service_id`, `idx_user_id`, `idx_status`, `idx_created_at`, `idx_walkin_name`, `idx_walkin_phone`. Removed vs v1: `customer_name`, `phone`, `service_type`, and the JSON `addons` column.
+Indexes: `uk_claim_no` (unique), `idx_customer_id`, `idx_service_id`, `idx_user_id`, `idx_status`, `idx_created_at`, `idx_walkin_name`, `idx_walkin_phone`, `idx_fulfillment_type`. Removed vs v1: `customer_name`, `phone`, `service_type`, and the JSON `addons` column.
+
+`users` also gains nullable `phone VARCHAR(20)` (shown to customers when the staff member is the assigned rider).
 
 ## 5.7 `order_addons`
 
@@ -168,7 +172,7 @@ Indexes: `uk_claim_no` (unique), `idx_customer_id`, `idx_service_id`, `idx_user_
 
 ## 5.10 `business_settings` and `audit_logs`
 
-- `business_settings` — singleton (`id = 1` enforced by CHECK): `shop_name`, `address`, `phone`, `email`, per-weekday `hours_*`, `timezone`, `currency`, `receipt_footer`, `updated_at`. Maintainable via `/api/settings` + the Settings page (nested `hours` payloads are flattened to `hours_<day>` columns on update — fixed after an initial silent-drop bug). The public site still doesn't display address/hours/contact from this table (FR-103); pricing constants (`MIN_KG` default, rush surcharge) remain in code rather than settings.
+- `business_settings` — singleton (`id = 1` enforced by CHECK): `shop_name`, `address`, `phone`, `email`, per-weekday `hours_*`, `timezone`, `currency`, `receipt_footer`, `delivery_enabled` (default 1), `delivery_municipality` (neutral default `Your Municipality`), `delivery_slots` (JSON array of slot labels; neutral defaults backfilled at boot), `delivery_instructions`, `updated_at`. Maintainable via `/api/settings` + the Settings page (nested `hours` payloads are flattened to `hours_<day>` columns on update — fixed after an initial silent-drop bug; delivery settings serialized as camelCase with slots parsed to an array). Public `/api/public/info` now exposes delivery-safe shop info + active zones + slots for the Landing/Intake pages (FR-103). Pricing constants (`MIN_KG` default, rush surcharge) remain in code rather than settings.
 - `audit_logs(id BIGINT PK, user_id FK → users ON DELETE SET NULL, action, entity_type, entity_id, old_values JSON, new_values JSON, ip_address, user_agent, created_at)` + `AuditLog` model (`log`, `list`, `getByEntity`, …). **No code writes audit logs today** — `changed_by`/history columns carry the attribution load. Wire `AuditLog.log` into mutations or drop the claim that an audit trail beyond status history exists.
 
 ## 5.11 Data rules and known caveats
@@ -189,8 +193,17 @@ There is still no migration framework. Current path:
 1. **Fresh installs:** `npm run db:init` runs `database/schema_v2.sql`; `npm run db:seed` runs `database/seeds_v2.sql` (roles/permissions matrix, default `owner`/`staff` users, catalog, sample orders). Development only.
 2. **Existing v1 databases:** apply `schema_v2.sql`, then run `node backend/scripts/migrate-v2.js` (backfills customers/services/add-ons/payments-era data from v1 columns). Back up first; test on a copy.
 3. **`database/schema.sql` / `seeds.sql` (v1)** are retained for reference only — nothing executes them anymore (`init-db.js` was repointed to v2).
-4. Document every future schema change here and in [11-deployment-guide.md](11-deployment-guide.md); add a versioned `ALTER` script rather than editing v2 in place once real data exists.
+4. **Pickup & delivery (2026-12-18):** fresh installs get the new columns/tables from `schema_v2.sql`; existing DBs run `npm run db:migrate:delivery` (from `backend/`) or `node backend/scripts/migrate-delivery.js`. The same changes are applied idempotently at every boot by `ensureDeliverySchema()` in `backend/src/config/database.js` so Railway deploys self-heal without a migration step. Keep the three definitions in sync: `database/schema_v2.sql`, `backend/scripts/migrate-delivery.js`, `ensureDeliverySchema()`.
+5. Document every future schema change here and in [11-deployment-guide.md](11-deployment-guide.md); add a versioned `ALTER` script rather than editing v2 in place once real data exists.
 
 ## 5.13 Sample data
 
-`database/seeds_v2.sql` seeds the RBAC matrix, default users, the service/add-on catalog, business settings, and sample orders (claim numbers such as `LS-20251211-0001` used by the Playwright suite). `npm run db:seed` is for development only — never run it against production data, and change the seeded passwords (`changeme123`) immediately in any shared environment.
+`database/seeds_v2.sql` seeds the RBAC matrix, default users, the service/add-on catalog, business settings (with neutral delivery placeholder values), sample orders (claim numbers such as `LS-20251211-0001` used by the Playwright suite), and a placeholder delivery zone. `npm run db:seed` is for development only — never run it against production data, and change the seeded passwords (`changeme123`) immediately in any shared environment.
+
+## 5.14 Pickup & delivery tables
+
+- **`delivery_zones`** — `id`, `name`, `fee DECIMAL(10,2)` (flat fee per leg), `eta_text` (display estimate), `active` (soft-toggle in Settings), `sort_order`, timestamps. Deleting a zone is safe: `deliveries.zone_id` is `ON DELETE SET NULL` and each leg snapshots `zone_name` + `fee`.
+- **`deliveries`** — one row per leg of an order (`kind ENUM('pickup','return')`), `order_id` FK → `orders` CASCADE, `status ENUM('scheduled','assigned','out_for_delivery','delivered','failed','cancelled')`, `address`, `zone_id` SET NULL, snapshotted `zone_name` / `fee`, `scheduled_date DATE`, `slot_label`, `assigned_to` FK → `users` SET NULL, `assigned_at` / `dispatched_at` / `delivered_at` / `failed_at`, `failure_reason`, `notes`, `created_by`. Indexes on order, kind+status, scheduled date, assigned rider.
+- **`delivery_events`** — `id`, `delivery_id` FK → `deliveries` CASCADE, `status`, `note`, `changed_by` FK → `users` SET NULL, `changed_at`. Append-only leg history; exposed publicly as `{status, changedAt}` only.
+
+Leg lifecycle: `scheduled → assigned → out_for_delivery → delivered`; `scheduled/assigned → cancelled`; `out_for_delivery → failed`; `failed → assigned | cancelled` (retry). `delivered`/`cancelled` are terminal. Return-leg `delivered` requires full payment (or records COD payment atomically) and moves a `ready` order to `claimed`; pickup-leg `delivered` records the doorstep weight if the order is price-pending.

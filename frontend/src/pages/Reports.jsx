@@ -332,7 +332,9 @@ export function Reports() {
       ['Sales', report?.summary.sales ?? 0],
       ['Collected', report?.summary.collected ?? 0],
       ['Receivable', report?.summary.receivable ?? 0],
+      ['Delivery fees (included in sales)', report?.summary.deliveryFees ?? 0],
       ['Average ticket', report?.summary.avgTicket ?? 0],
+      ['Orders awaiting weigh-in', report?.summary.pendingCount ?? 0],
     ]);
   };
 
@@ -448,7 +450,13 @@ export function Reports() {
             <div>
               <p className="font-display text-[18px] text-ink">{rangeLabel}</p>
               <p className="text-[12.5px] text-muted">
-                {report ? `${report.summary.orders} orders · ${formatWeight(report.summary.kg)} washed` : 'Loading…'}
+                {report
+                  ? `${report.summary.orders} orders · ${formatWeight(report.summary.kg)} washed${
+                      report.summary.pendingCount > 0
+                        ? ` · ${report.summary.pendingCount} awaiting weigh-in (not in totals)`
+                        : ''
+                    }`
+                  : 'Loading…'}
               </p>
             </div>
             <div className="no-print">
@@ -526,6 +534,10 @@ export function Reports() {
                   )}
 
                   <div className="mt-5 border-t border-line pt-4">
+                    <div className="mb-3 flex items-center justify-between text-[12.5px]">
+                      <span className="text-muted">Delivery fees included in sales</span>
+                      <span className="tnum font-medium text-ink">{formatPeso(report.summary.deliveryFees ?? 0)}</span>
+                    </div>
                     <div className="flex items-center justify-between text-[12.5px]">
                       <span className="text-muted">Collected</span>
                       <span className="tnum font-medium text-ink">{formatPeso(report.summary.collected)}</span>

@@ -12,7 +12,7 @@ import { Button, Input, PageHeader } from '../components/ui';
  */
 export function Profile() {
   const { user, loading } = useAuth();
-  const [form, setForm] = useState({ givenName: '', middleName: '', surname: '' });
+  const [form, setForm] = useState({ givenName: '', middleName: '', surname: '', phone: '' });
   const [initialized, setInitialized] = useState(false);
   const [saveBusy, setSaveBusy] = useState(false);
   const [saveError, setSaveError] = useState(null);
@@ -31,6 +31,7 @@ export function Profile() {
         givenName: user.givenName || '',
         middleName: user.middleName || '',
         surname: user.surname || '',
+        phone: user.phone || '',
       });
       setInitialized(true);
     }
@@ -50,6 +51,7 @@ export function Profile() {
         givenName: form.givenName.trim(),
         middleName: form.middleName.trim() || null,
         surname: form.surname.trim(),
+        phone: form.phone.trim() || null,
       });
       window.dispatchEvent(new Event('labadako:auth-changed'));
       setSavedMsg('Your name has been updated.');
@@ -136,7 +138,15 @@ export function Profile() {
               value={form.middleName}
               onChange={(e) => setForm((p) => ({ ...p, middleName: e.target.value }))}
               placeholder="Santos"
-              className="sm:col-span-2"
+            />
+            <Input
+              label="Phone (optional)"
+              name="phone"
+              type="tel"
+              value={form.phone}
+              onChange={(e) => setForm((p) => ({ ...p, phone: e.target.value }))}
+              placeholder="+63 9XX XXX XXXX"
+              helperText="Shown to customers when you are their assigned rider."
             />
           </div>
           {saveError && (

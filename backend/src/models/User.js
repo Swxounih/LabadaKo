@@ -6,7 +6,7 @@ const { query, queryOne, insert, execute, transaction } = require('../config/dat
 const bcrypt = require('bcryptjs');
 
 const USER_COLUMNS = `
-  u.id, u.username, u.password_hash, u.given_name, u.middle_name, u.surname,
+  u.id, u.username, u.password_hash, u.given_name, u.middle_name, u.surname, u.phone,
   u.role_id, u.active, u.last_login_at, u.created_at, u.updated_at,
   r.name as role_name, r.description as role_description
 `;
@@ -24,6 +24,7 @@ function toUser(row) {
     middleName: row.middle_name,
     surname: row.surname,
     fullName: [row.given_name, row.middle_name, row.surname].filter(Boolean).join(' '),
+    phone: row.phone || null,
     roleId: row.role_id,
     roleName: row.role_name,
     roleDescription: row.role_description,
@@ -124,6 +125,7 @@ async function createUser(userData) {
     givenName,
     middleName = null,
     surname,
+    phone = null,
     roleId = 2, // default EMPLOYEE
     active = true,
   } = userData;
@@ -131,9 +133,9 @@ async function createUser(userData) {
   const passwordHash = await bcrypt.hash(password, 12);
 
   const userId = await insert(
-    `INSERT INTO users (username, password_hash, given_name, middle_name, surname, role_id, active)
-     VALUES (?, ?, ?, ?, ?, ?, ?)`,
-    [username, passwordHash, givenName, middleName, surname, roleId, active ? 1 : 0]
+    `INSERT INTO users (username, password_hash, given_name, middle_name, surname, phone, role_id, active)
+     VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
+    [username, passwordHash, givenName, middleName, surname, phone || null, roleId, active ? 1 : 0]
   );
 
   return findById(userId);
@@ -143,7 +145,7 @@ async function createUser(userData) {
  * Update user
  */
 async function updateUser(id, updates) {
-  const allowed = ['given_name', 'middle_name', 'surname', 'role_id', 'active'];
+  const allowed = ['given_name', 'middle_name', 'surname', 'phone', 'role_id', 'active'];
   const set = [];
   const params = [];
 

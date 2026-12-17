@@ -172,7 +172,7 @@ sequenceDiagram
   end
 ```
 
-**Privacy:** the API returns only the first name, service label, weight, total, paid flag, status, timestamps, and status history. Phone and notes are excluded.
+**Privacy:** the API returns only the first name, service label, weight, total, paid flag, status, timestamps, status history, and whitelisted delivery fields (leg kind/status/date/slot/zone name/ETA/fee, rider name/optional phone, leg timestamps, event statuses). Phone, notes, address, and internal identifiers are excluded.
 
 **Gaps:** no expected completion date, no rate limiting, and anyone who guesses a claim number can see the order’s amount and status.
 
@@ -197,3 +197,17 @@ Reports count orders by `created_at`, not by payment date. A sale is “collecte
 | Check overdue pickups | Unclaimed report, dashboard attention |
 | Close the day | Reports → Today (sales, collected, receivable) |
 | Answer customer questions | Public tracking by claim number |
+
+## 8.11 Pickup & delivery flow (implemented)
+
+Fulfillment is chosen per order: **Drop-off** (existing flow), **Pickup**, **Delivery** (clean laundry returned to customer), or **Pickup + delivery**. The laundry workflow (`received → washing → ready → claimed`) is unchanged; delivery legs run alongside it on their own lifecycle.
+
+1. **Booking:** Staff pick the delivery zone (flat fee per leg, snapshotted on each leg), enter one delivery address, choose a date (today or later) and a preset time slot for each leg from Settings. One zone/address applies to the order. The order total adds the fee once per leg (pickup + return = 2 × zone fee). Delivery must be enabled and the zone active.
+2. **Pickup flow (no weight estimate):** for `pickup` / `pickup_and_delivery`, intake does not ask for weight or upfront payment. The order is created immediately with a claim number and `pricePending` (weight null, base/add-ons/rush/total zero, delivery fees snapshotted). It cannot advance to `washing` and cannot take upfront payment until weighed; it is excluded from sales totals/average ticket in reports and dashboard stats, and shown as pending.
+3. **Doorstep weigh-in:** when the rider completes the pickup leg (`deliver`), they must enter the actual weight (or staff use `POST /api/orders/:id/weigh`). The server computes base/add-ons/rush from the current DB catalog (honouring saved add-on snapshots and service minimums), adds the delivery fee, and marks the order weighed. Weight can only be recorded once.
+4. **Delivery legs:** each leg is created `scheduled`. Staff assign an active staff account as rider, then dispatch (`out_for_delivery`), then complete (`delivered`). If a delivery fails (customer absent, etc.) staff record a reason (`failed`) and can reassign to retry, or cancel the leg. Riders are existing active users; their name (and optional phone from Profile/Employees) is shown to the customer on tracking.
+5. **Return delivery & COD:** a return leg can be dispatched once the order is past intake; it can only be marked `delivered` when the order is `ready` (or already `claimed`) and fully paid. If not fully paid, staff/rider record the remaining balance with the delivery (`cash` with optional tendered amount/change, or non-cash with reference); the payment row is written and the order moves to `claimed` in the same action. Manual `claimed` is blocked while an open return leg exists.
+6. **Rider queue:** the **Deliveries** page lists all legs with status tabs/counts, kind, date, and search filters. The order detail drawer shows the legs with assignment/dispatch/weigh/COD/fail/cancel controls.
+7. **Customer tracking:** tracking shows fulfillment badge, delivery legs (date, slot window/ETA, zone, fee), rider name/phone while the leg is open, live SSE updates, pending weight state, and “Pay on delivery” when a return leg exists.
+
+**Deferred / known limitations:** one address per order (no per-leg address), no rider route optimisation or live GPS, no automatic failed-delivery retries, no customer notifications, no editable legs after creation (cancel/rebook not implemented), and the public tracking stream itself is not rate-limited.

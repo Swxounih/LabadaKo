@@ -70,10 +70,10 @@ A simple header with logo, Services, Track order, and Staff links; centered cont
 
 | Area | Items |
 |---|---|
-| Staff primary | Dashboard, Orders, Reports |
+| Staff primary | Dashboard, Orders, Deliveries, Reports |
 | Staff secondary | Track an order (opens public page), Public site, Pin/Unpin sidebar |
-| Public header | Services (anchor), Track order, Staff |
-| Footer | Services, Track order, Staff, copyright |
+| Public header | Services (anchor), How it works, Delivery (anchor when enabled), Track order, Staff |
+| Footer | Services, Delivery (when enabled), Track order, Staff, shop contact/hours, copyright |
 
 Active staff navigation uses a light-on-dark fill and a 3 px edge marker, not color alone.
 
@@ -83,7 +83,7 @@ Active staff navigation uses a light-on-dark fill and a 3 px edge marker, not co
 
 - Receipt-style daily band: orders today, sales today, in shop, ready for pickup.
 - Status pipeline with counts and proportional bars.
-- Needs-attention panel: ready over 24 hours, open rush orders, unpaid orders.
+- Needs-attention panel: ready over 24 hours, open rush orders, unpaid orders, pickup requests awaiting weigh-in (pending price).
 - Last seven days bar chart with today emphasized.
 - Latest five orders with quick links.
 - A quiet refresh control updates the data without a page reload.
@@ -100,11 +100,23 @@ Active staff navigation uses a light-on-dark fill and a 3 px edge marker, not co
 
 ### Order intake drawer (implemented)
 
-Single-column, grouped form: customer/phone, weight/service, add-ons, rush and upfront payment, notes, and a live price breakdown. Submit is disabled until a quote is available. Errors appear next to the field or in the footer. No customer autocomplete yet.
+Single-column, grouped form: customer/phone, fulfillment selector cards (Drop-off / Pickup / Delivery / Pickup + delivery), delivery fields (zone, address, per-leg date + preset slot, fee preview; disabled with a warning when delivery is off or no zones exist), weight/service, add-ons, rush and upfront payment, notes, and a live price breakdown. Pickup flows hide weight/upfront inputs and show “price confirmed at pickup”. Submit is disabled until a quote (or pending request) is valid. Errors appear next to the field or in the footer. No customer autocomplete yet.
 
 ### Order detail drawer (implemented)
 
-Status badge and payment state, four-step progress timeline with timestamps, customer and price breakdown, notes, status history, next-action button, Mark paid, and Print stub.
+Status badge, fulfillment badge, payment state, four-step progress timeline with timestamps, customer and price breakdown (incl. delivery fee; pending-price variants), notes, status history, next-action button (gated while price-pending or a return leg is open), Mark paid, and Print stub. Delivery legs appear as panels with rider assignment, dispatch/unassign, pickup weigh-in input, return COD collection (method/reference/change), fail reason, and cancel controls.
+
+### Deliveries (implemented)
+
+Staff queue of delivery legs: status tabs with counts (All/Active/Scheduled/Assigned/Out for delivery/Delivered/Failed/Cancelled), kind/date/search filters, cards with order info, rider, schedule, zone/fee, and status badges; clicking a card opens the order detail drawer.
+
+### Settings — delivery (implemented)
+
+Delivery enable switch, municipality, instructions, time-slot chip editor, and a zones editor (list, hide/show, delete with confirm, add zone with name/fee/ETA/sort order). Zone edits apply immediately; delivery settings save with **Save changes**.
+
+### Landing and tracking (implemented)
+
+Marketing page driven by live data: hero, claim-stub illustration, facts strip (starting price/minimum/rush computed from `/api/services`), services and add-ons from the catalog, how-it-works steps, delivery coverage section (municipality, slots, instructions, covered zones with per-leg fee, hidden when delivery is off), tracking form, assurances, and footer with shop address/phone/email/hours from `/api/public/info`. Tracking page centers the claim input, then shows a status message, fulfillment badge, four-step progress, delivery leg cards (window/ETA, zone, fee, rider name/phone while open), service/weight/amount/dropped-off details (pending weigh-in / pay-on-delivery variants), and a clear error state.
 
 ### Reports (implemented)
 

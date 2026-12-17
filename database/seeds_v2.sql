@@ -64,8 +64,18 @@ INSERT IGNORE INTO `addons` (`id`, `code`, `name`, `description`, `price`, `type
 (3, 'rush', 'Rush Processing', '25% surcharge for priority handling', 25.00, 'percent', 1, 3);
 
 -- Business Settings
-INSERT IGNORE INTO `business_settings` (`id`, `shop_name`, `address`, `phone`, `email`) VALUES
-(1, 'LabadaKo', '123 Laundry St., Barangay Clean, Manila', '+63 9XX XXX XXXX', 'hello@labadako.ph');
+INSERT IGNORE INTO `business_settings`
+  (`id`, `shop_name`, `address`, `phone`, `email`,
+   `delivery_enabled`, `delivery_municipality`, `delivery_slots`, `delivery_instructions`)
+VALUES
+  (1, 'LabadaKo', '123 Laundry St., Barangay Clean, Manila', '+63 9XX XXX XXXX', 'hello@labadako.ph',
+   1, 'Your Municipality',
+   '["8:00 AM - 12:00 PM","1:00 PM - 5:00 PM","6:00 PM - 8:00 PM"]',
+   'We deliver within the covered zones only. Please have the laundry ready at the scheduled time.');
+
+-- Delivery Zones (placeholder — edit in Settings → Delivery)
+INSERT IGNORE INTO `delivery_zones` (`id`, `name`, `fee`, `eta_text`, `active`, `sort_order`) VALUES
+(1, 'Zone 1', 50.00, '2-3 days', 1, 1);
 
 -- ============================================
 -- Sample Users (passwords set by seed script with bcrypt)

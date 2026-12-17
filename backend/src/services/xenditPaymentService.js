@@ -156,6 +156,9 @@ function createXenditPaymentService(deps = {}) {
 
       const order = await orderModel.findById(orderId);
       if (!order) throw notFound('Order not found');
+      if (order.weightKg === null) {
+        throw badRequest('Price is pending until the pickup weight is recorded');
+      }
 
       const { remaining } = await remainingBalance(order);
       if (order.paid || remaining <= 0.005) {

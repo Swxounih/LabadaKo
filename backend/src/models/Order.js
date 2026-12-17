@@ -7,13 +7,14 @@ const { query, queryOne, insert, execute, transaction } = require('../config/dat
 const { computePrice, generateClaimNo, round2 } = require('../utils/pricing');
 const { daysBetween, toLocalDate, getLocalToday, addDays, DEFAULT_TZ_OFFSET_HOURS } = require('../utils/dates');
 const Service = require('./Service');
+const Delivery = require('./Delivery');
 const { badRequest } = require('../middleware/errorHandler');
 
 const ORDER_COLUMNS = `
   o.id, o.claim_no, o.customer_id, o.walkin_given_name, o.walkin_middle_name, o.walkin_surname, o.walkin_phone,
-  o.service_id, o.user_id, o.weight_kg, o.rush,
-  o.base_price, o.addon_total, o.rush_fee, o.total, o.paid, o.status, o.notes,
-  o.created_at, o.ready_at, o.claimed_at,
+  o.service_id, o.user_id, o.fulfillment_type, o.weight_kg, o.rush,
+  o.base_price, o.addon_total, o.rush_fee, o.delivery_fee, o.total, o.paid, o.status, o.notes,
+  o.weighed_at, o.weighed_by, o.created_at, o.ready_at, o.claimed_at,
   s.code as service_code, s.name as service_name, s.price_per_kg as service_price_per_kg, s.min_kg as service_min_kg,
   u.username as created_by_username, u.given_name as created_by_given, u.surname as created_by_surname,
   c.given_name as customer_given, c.middle_name as customer_middle, c.surname as customer_surname, c.phone as customer_phone, c.email as customer_email
@@ -68,21 +69,30 @@ function toOrder(row) {
     fullName: [row.created_by_given, row.created_by_surname].filter(Boolean).join(' '),
   } : null;
 
+  const weightKg = row.weight_kg === null || row.weight_kg === undefined
+    ? null
+    : parseFloat(row.weight_kg);
+
   return {
     id: row.id,
     claimNo: row.claim_no,
     customer,
     service,
     createdBy,
-    weightKg: parseFloat(row.weight_kg),
+    fulfillmentType: row.fulfillment_type || 'dropoff',
+    weightKg,
+    pricePending: weightKg === null,
     rush: Boolean(row.rush),
     base: parseFloat(row.base_price),
     addonTotal: parseFloat(row.addon_total),
     rushFee: parseFloat(row.rush_fee),
+    deliveryFee: parseFloat(row.delivery_fee || 0),
     total: parseFloat(row.total),
     paid: Boolean(row.paid),
     status: row.status,
     notes: row.notes,
+    weighedAt: row.weighed_at || null,
+    weighedBy: row.weighed_by || null,
     createdAt: row.created_at,
     readyAt: row.ready_at,
     claimedAt: row.claimed_at,
@@ -117,7 +127,10 @@ async function createOrder(orderData) {
     walkinPhone = null,
     serviceId,
     userId,
-    weightKg,
+    fulfillmentType = 'dropoff',
+    deliveryFee = 0,
+    deliveries = [],
+    weightKg = null,
     rush = false,
     addonIds = [],
     paid = false,
@@ -137,25 +150,36 @@ async function createOrder(orderData) {
     throw badRequest('Unknown or inactive add-on');
   }
 
-  // Compute price using current DB service/addon prices
-  const price = computePrice({
-    weightKg,
-    ratePerKg: service.pricePerKg,
-    minKg: service.minKg,
-    rush,
-    addons: activeAddons.map(a => ({ code: a.code, price: a.price, type: a.type })),
-  });
+  const pendingPrice = weightKg === null || weightKg === undefined;
+  const fee = round2(Number(deliveryFee) || 0);
+
+  // Compute price using current DB service/addon prices. Pickup orders await
+  // the rider's actual weight: no weight/price estimate is stored.
+  const price = pendingPrice
+    ? { billableKg: null, base: 0, addonTotal: 0, rushFee: 0, total: 0 }
+    : computePrice({
+        weightKg,
+        ratePerKg: service.pricePerKg,
+        minKg: service.minKg,
+        rush,
+        addons: activeAddons.map(a => ({ code: a.code, price: a.price, type: a.type })),
+      });
+
+  const orderTotal = round2(price.total + fee);
 
   // Upfront payment collected at intake: applied amount is capped at the
   // order total; any excess tendered becomes change due (server-computed).
   let initialPaymentRow = null;
   if (initialPayment) {
+    if (pendingPrice) {
+      throw badRequest('Upfront payment is not available until the pickup weight is recorded');
+    }
     const tendered = round2(Number(initialPayment.tenderedAmount));
-    if (tendered < price.total) {
+    if (tendered < orderTotal) {
       // No partial upfront payments: tendered must cover the total (excess = change)
       throw badRequest('Amount received must cover the order total for upfront payment');
     }
-    const applied = price.total;
+    const applied = orderTotal;
     initialPaymentRow = {
       amount: applied,
       tenderedAmount: tendered,
@@ -176,9 +200,9 @@ async function createOrder(orderData) {
     const [result] = await conn.execute(
       `INSERT INTO orders (
         claim_no, customer_id, walkin_given_name, walkin_middle_name, walkin_surname, walkin_phone,
-        service_id, user_id, weight_kg, rush,
-        base_price, addon_total, rush_fee, total, paid, status, notes, created_at
-      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'received', ?, ?)`,
+        service_id, user_id, fulfillment_type, weight_kg, rush,
+        base_price, addon_total, rush_fee, delivery_fee, total, paid, status, notes, created_at
+      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'received', ?, ?)`,
       [
         claimNo,
         customerId,
@@ -188,13 +212,15 @@ async function createOrder(orderData) {
         walkinPhone,
         serviceId,
         userId,
-        weightKg,
+        fulfillmentType,
+        pendingPrice ? null : weightKg,
         rush ? 1 : 0,
         price.base,
         price.addonTotal,
         price.rushFee,
-        price.total,
-        initialPaymentRow ? (initialPaymentRow.amount >= price.total ? 1 : 0) : paid ? 1 : 0,
+        fee,
+        orderTotal,
+        pendingPrice ? 0 : initialPaymentRow ? (initialPaymentRow.amount >= orderTotal ? 1 : 0) : paid ? 1 : 0,
         notes || '',
         createdAt,
       ]
@@ -215,6 +241,11 @@ async function createOrder(orderData) {
       'INSERT INTO order_status_history (order_id, status, changed_by, changed_at) VALUES (?, ?, ?, ?)',
       [orderId, 'received', userId, createdAt]
     );
+
+    // Insert delivery legs (pickup / return) inside the same transaction
+    for (const leg of deliveries || []) {
+      await Delivery.createLegWithConn(conn, orderId, leg, userId);
+    }
 
     // Record the upfront payment in the same transaction
     if (initialPaymentRow) {
@@ -522,6 +553,23 @@ async function updateStatus(id, status, changedBy) {
 }
 
 /**
+ * Record the rider's pickup weight for a pending-price order and recompute
+ * its price snapshots from the DB catalog. Guarded so weight can only be set
+ * once (while weight_kg IS NULL).
+ */
+async function setWeighedPrice(id, { weightKg, base, addonTotal, rushFee, total, weighedBy }) {
+  const now = new Date();
+  const affected = await execute(
+    `UPDATE orders
+     SET weight_kg = ?, base_price = ?, addon_total = ?, rush_fee = ?, total = ?,
+         weighed_at = ?, weighed_by = ?
+     WHERE id = ? AND weight_kg IS NULL`,
+    [weightKg, base, addonTotal, rushFee, total, now, weighedBy || null, id]
+  );
+  return affected;
+}
+
+/**
  * Mark order as paid (legacy - use payments table for new payments)
  */
 async function markPaid(id) {
@@ -670,11 +718,12 @@ async function getStatistics() {
     queryOne(`
       SELECT
         COUNT(*) AS totalOrders,
-        COALESCE(SUM(total), 0) AS lifetimeSales,
-        COALESCE(SUM(CASE WHEN paid = 1 THEN total ELSE 0 END), 0) AS totalRevenue,
-        COALESCE(SUM(CASE WHEN paid = 0 THEN total ELSE 0 END), 0) AS outstandingBalance,
-        COALESCE(SUM(CASE WHEN paid = 0 THEN 1 ELSE 0 END), 0) AS unpaidCount,
-        COALESCE(AVG(total), 0) AS avgTicket
+        COALESCE(SUM(CASE WHEN weight_kg IS NOT NULL THEN total ELSE 0 END), 0) AS lifetimeSales,
+        COALESCE(SUM(CASE WHEN weight_kg IS NOT NULL AND paid = 1 THEN total ELSE 0 END), 0) AS totalRevenue,
+        COALESCE(SUM(CASE WHEN weight_kg IS NOT NULL AND paid = 0 THEN total ELSE 0 END), 0) AS outstandingBalance,
+        COALESCE(SUM(CASE WHEN weight_kg IS NOT NULL AND paid = 0 THEN 1 ELSE 0 END), 0) AS unpaidCount,
+        COALESCE(AVG(CASE WHEN weight_kg IS NOT NULL THEN total END), 0) AS avgTicket,
+        COALESCE(SUM(CASE WHEN weight_kg IS NULL THEN 1 ELSE 0 END), 0) AS pendingPriceCount
       FROM orders
     `),
     query('SELECT status, COUNT(*) AS count FROM orders GROUP BY status'),
@@ -682,22 +731,22 @@ async function getStatistics() {
       SELECT
         COUNT(*) AS orders,
         COALESCE(SUM(weight_kg), 0) AS kg,
-        COALESCE(SUM(total), 0) AS sales,
-        COALESCE(SUM(CASE WHEN paid = 1 THEN total ELSE 0 END), 0) AS collected
+        COALESCE(SUM(CASE WHEN weight_kg IS NOT NULL THEN total ELSE 0 END), 0) AS sales,
+        COALESCE(SUM(CASE WHEN weight_kg IS NOT NULL AND paid = 1 THEN total ELSE 0 END), 0) AS collected
       FROM orders WHERE DATE(created_at) = CURDATE()
     `),
     queryOne(`
       SELECT
         COUNT(*) AS orders,
-        COALESCE(SUM(total), 0) AS sales,
-        COALESCE(SUM(CASE WHEN paid = 1 THEN total ELSE 0 END), 0) AS collected
+        COALESCE(SUM(CASE WHEN weight_kg IS NOT NULL THEN total ELSE 0 END), 0) AS sales,
+        COALESCE(SUM(CASE WHEN weight_kg IS NOT NULL AND paid = 1 THEN total ELSE 0 END), 0) AS collected
       FROM orders WHERE DATE(created_at) = CURDATE() - INTERVAL 1 DAY
     `),
     query(`
       SELECT
         DATE_FORMAT(created_at, '%Y-%m-%d') AS date,
         COUNT(*) AS orders,
-        COALESCE(SUM(total), 0) AS revenue
+        COALESCE(SUM(CASE WHEN weight_kg IS NOT NULL THEN total ELSE 0 END), 0) AS revenue
       FROM orders
       WHERE DATE(created_at) >= CURDATE() - INTERVAL 6 DAY
       GROUP BY DATE_FORMAT(created_at, '%Y-%m-%d')
@@ -741,6 +790,7 @@ async function getStatistics() {
     lifetimeSales: round2(Number(totals?.lifetimeSales || 0)),
     unpaidCount: Number(totals?.unpaidCount || 0),
     avgTicket: round2(Number(totals?.avgTicket || 0)),
+    pendingPriceCount: Number(totals?.pendingPriceCount || 0),
     byStatus,
     inShop: byStatus.received + byStatus.washing + byStatus.ready,
     ready: byStatus.ready,
@@ -769,6 +819,7 @@ module.exports = {
   getOrderAddons,
   getOrderStatusHistory,
   updateStatus,
+  setWeighedPrice,
   markPaid,
   recordPayment,
   getOrderPayments,

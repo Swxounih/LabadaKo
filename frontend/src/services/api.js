@@ -106,6 +106,9 @@ export const catalogApi = {
   // GET /api/services
   getServices: () => api.get('/services'),
 
+  // GET /api/public/info (public shop info + delivery zones/slots)
+  getPublicInfo: () => api.get('/public/info'),
+
   // POST /api/quote
   getQuote: (data) => api.post('/quote', data),
 
@@ -159,6 +162,44 @@ export const ordersApi = {
 
   // GET /api/orders/stats
   getStats: () => api.get('/orders/stats'),
+
+  // POST /api/orders/:id/weigh (record pickup weight, compute pending price)
+  weigh: (id, weightKg) => api.post(`/orders/${id}/weigh`, { weightKg }),
+};
+
+/**
+ * Deliveries API (staff pickup & return delivery management)
+ */
+export const deliveriesApi = {
+  // GET /api/deliveries
+  list: (params = {}) => api.get('/deliveries', params),
+
+  // GET /api/deliveries/config
+  config: () => api.get('/deliveries/config'),
+
+  // GET /api/deliveries/riders
+  riders: () => api.get('/deliveries/riders'),
+
+  // GET /api/deliveries/:id
+  get: (id) => api.get(`/deliveries/${id}`),
+
+  // PATCH /api/deliveries/:id/assign
+  assign: (id, riderId) => api.patch(`/deliveries/${id}/assign`, { riderId }),
+
+  // PATCH /api/deliveries/:id/unassign
+  unassign: (id) => api.patch(`/deliveries/${id}/unassign`),
+
+  // PATCH /api/deliveries/:id/dispatch
+  dispatch: (id) => api.patch(`/deliveries/${id}/dispatch`),
+
+  // PATCH /api/deliveries/:id/deliver (pickup: { weightKg }; return: { payment? })
+  deliver: (id, data = {}) => api.patch(`/deliveries/${id}/deliver`, data),
+
+  // PATCH /api/deliveries/:id/fail
+  fail: (id, reason) => api.patch(`/deliveries/${id}/fail`, { reason }),
+
+  // PATCH /api/deliveries/:id/cancel
+  cancel: (id, reason) => api.patch(`/deliveries/${id}/cancel`, { reason }),
 };
 
 /**
@@ -290,6 +331,12 @@ export const settingsApi = {
 
   // GET /api/settings/open/:day
   isOpen: (day) => api.get(`/settings/open/${day}`),
+
+  // Delivery zones (OWNER only): GET/POST /api/settings/delivery-zones
+  listZones: () => api.get('/settings/delivery-zones'),
+  createZone: (data) => api.post('/settings/delivery-zones', data),
+  updateZone: (id, data) => api.patch(`/settings/delivery-zones/${id}`, data),
+  deleteZone: (id) => api.delete(`/settings/delivery-zones/${id}`),
 };
 
 /**

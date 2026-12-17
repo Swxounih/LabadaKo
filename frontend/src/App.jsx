@@ -1,7 +1,7 @@
 import { BrowserRouter, Navigate, Outlet, Route, Routes } from 'react-router-dom';
 import { useAuth } from './hooks/useAuth';
 import { AppShell } from './components/layout';
-import { Dashboard, Landing, Login, Orders, Reports, Tracking, Customers, Employees, Services, Settings, Profile, PaymentResult } from './pages';
+import { Dashboard, Landing, Login, Orders, Deliveries, Reports, Tracking, Customers, Employees, Services, Settings, Profile, PaymentResult } from './pages';
 import './index.css';
 
 /**
@@ -86,6 +86,7 @@ function App() {
         <Route element={<RequireAuth><AppShell /></RequireAuth>}>
           <Route path="/dashboard" element={<Dashboard />} />
           <Route path="/orders" element={<Orders />} />
+          <Route path="/deliveries" element={<Deliveries />} />
           <Route path="/reports" element={<Reports />} />
           <Route path="/customers" element={<Customers />} />
           <Route path="/employees" element={<RequireOwner><Employees /></RequireOwner>} />

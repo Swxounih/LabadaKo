@@ -1,11 +1,19 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
-import { Check, CircleAlert, Plus } from 'lucide-react';
+import { CalendarDays, Check, CircleAlert, MapPin, Plus, Truck } from 'lucide-react';
 import { catalogApi, customersApi, ordersApi } from '../../services/api';
 import { useMutation } from '../../hooks';
 import { useAuth } from '../../hooks/useAuth';
 import { Button, Drawer, Input, Select } from '../ui';
 import { PaymentQrModal } from './PaymentQrModal';
-import { cn, formatPeso } from '../../utils';
+import {
+  FULFILLMENTS,
+  FULFILLMENT_ORDER,
+  cn,
+  formatPeso,
+  getFulfillmentLegs,
+  includesPickup,
+  shopDate,
+} from '../../utils';
 
 /** Philippine mobile: 11 digits starting 09, displayed as 0900 000 000 (4-3-4). */
 function phoneDigits(value) {
@@ -39,6 +47,14 @@ const EMPTY_FORM = {
   addonIds: [],
   paid: null, // null = payment type not chosen yet (required explicit choice)
   notes: '',
+  // Fulfillment / delivery (one address/zone per order; one date+slot per leg)
+  fulfillmentType: 'dropoff',
+  deliveryAddress: '',
+  deliveryZoneId: null,
+  pickupDate: '',
+  pickupSlot: '',
+  returnDate: '',
+  returnSlot: '',
 };
 
 export function OrderIntakeDrawer({ open, onClose, onCreated }) {
@@ -46,6 +62,7 @@ export function OrderIntakeDrawer({ open, onClose, onCreated }) {
   const [form, setForm] = useState(EMPTY_FORM);
   const [errors, setErrors] = useState({});
   const [catalog, setCatalog] = useState(null);
+  const [deliveryConfig, setDeliveryConfig] = useState(null);
   const [quote, setQuote] = useState(null);
   const [quoteError, setQuoteError] = useState(null);
   const [customerSearch, setCustomerSearch] = useState('');
@@ -66,7 +83,16 @@ export function OrderIntakeDrawer({ open, onClose, onCreated }) {
     onSuccess: (order) => {
       const xenditChannel = pendingXenditRef.current;
       pendingXenditRef.current = null;
-      setForm(EMPTY_FORM);
+      // Keep date/slot defaults ready for the next delivery order
+      const today = shopDate();
+      const firstSlot = deliveryConfig?.deliverySlots?.[0] || '';
+      setForm({
+        ...EMPTY_FORM,
+        pickupDate: today,
+        pickupSlot: firstSlot,
+        returnDate: today,
+        returnSlot: firstSlot,
+      });
       setErrors({});
       setQuote(null);
       setCustomerSearch('');
@@ -122,6 +148,52 @@ export function OrderIntakeDrawer({ open, onClose, onCreated }) {
     };
   }, [open, catalog]);
 
+  // Public delivery config (zones, slots, municipality) for the delivery form
+  useEffect(() => {
+    if (!open || deliveryConfig) return undefined;
+    let cancelled = false;
+    catalogApi
+      .getPublicInfo()
+      .then((info) => {
+        if (cancelled) return;
+        setDeliveryConfig(info);
+        const today = shopDate();
+        const firstSlot = info.deliverySlots?.[0] || '';
+        setForm((prev) => ({
+          ...prev,
+          fulfillmentType:
+            info.deliveryEnabled === false && prev.fulfillmentType !== 'dropoff'
+              ? 'dropoff'
+              : prev.fulfillmentType,
+          pickupDate: prev.pickupDate || today,
+          pickupSlot: prev.pickupSlot || firstSlot,
+          returnDate: prev.returnDate || today,
+          returnSlot: prev.returnSlot || firstSlot,
+        }));
+      })
+      .catch(() => {
+        if (!cancelled) {
+          setDeliveryConfig({ deliveryEnabled: false, deliverySlots: [], zones: [] });
+          setForm((prev) => ({ ...prev, fulfillmentType: 'dropoff' }));
+        }
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [open, deliveryConfig]);
+
+  const legs = getFulfillmentLegs(form.fulfillmentType);
+  const pickupFlow = includesPickup(form.fulfillmentType);
+  const needsWeight = !pickupFlow;
+  const isDeliveryFlow = legs.length > 0;
+  const hasPickupLeg = legs.includes('pickup');
+  const hasReturnLeg = legs.includes('return');
+  const deliveryEnabled = deliveryConfig?.deliveryEnabled !== false;
+  const deliverySlots = deliveryConfig?.deliverySlots || [];
+  const zones = deliveryConfig?.zones || [];
+  const selectedZone = zones.find((z) => z.id === form.deliveryZoneId) || null;
+  const deliveryFee = selectedZone ? Number(selectedZone.fee) * legs.length : 0;
+
   const weight = Number(form.weightKg);
   const hasWeight = Number.isFinite(weight) && weight > 0;
 
@@ -130,30 +202,40 @@ export function OrderIntakeDrawer({ open, onClose, onCreated }) {
     !!form.customerId || (!!form.walkinGivenName.trim() && !!form.walkinSurname.trim());
   const phoneComplete = !form.walkinPhone.trim() || isValidPhMobile(form.walkinPhone);
   const upfrontTenderedNum = Number(upfrontTendered);
-  const paymentTypeComplete = form.paid !== null;
-  const isXenditUpfront = form.paid === true && upfrontMethod === 'xendit';
+  const paymentTypeComplete = pickupFlow || form.paid !== null;
+  const isXenditUpfront = needsWeight && form.paid === true && upfrontMethod === 'xendit';
+  const quoteTotal = quote ? Number(quote.total) : null;
+  const grandTotal = quoteTotal !== null ? quoteTotal + deliveryFee : null;
   const upfrontComplete =
+    pickupFlow ||
     form.paid !== true ||
     upfrontMethod === 'xendit' ||
     (Number.isFinite(upfrontTenderedNum) &&
       upfrontTenderedNum > 0 &&
-      (!quote || upfrontTenderedNum >= quote.total) &&
+      (grandTotal === null || upfrontTenderedNum >= grandTotal) &&
       (upfrontMethod === 'cash' || !!upfrontReference.trim()));
   const upfrontChange =
-    form.paid && quote && upfrontTendered.trim() !== '' && Number.isFinite(upfrontTenderedNum)
-      ? upfrontTenderedNum - quote.total
+    !pickupFlow && form.paid && grandTotal !== null && upfrontTendered.trim() !== '' && Number.isFinite(upfrontTenderedNum)
+      ? upfrontTenderedNum - grandTotal
       : null;
+  const deliveryComplete =
+    !isDeliveryFlow ||
+    (!!form.deliveryAddress.trim() &&
+      !!selectedZone &&
+      (!hasPickupLeg || (!!form.pickupDate && !!form.pickupSlot)) &&
+      (!hasReturnLeg || (!!form.returnDate && !!form.returnSlot)));
   const formComplete =
     customerComplete &&
     !!form.serviceId &&
-    hasWeight &&
+    (!needsWeight || hasWeight) &&
     phoneComplete &&
     paymentTypeComplete &&
-    upfrontComplete;
-  const canSubmit = formComplete && !!quote && !creating;
+    upfrontComplete &&
+    deliveryComplete;
+  const canSubmit = formComplete && !creating && (pickupFlow || !!quote);
 
   useEffect(() => {
-    if (!open || !hasWeight || !form.serviceId) {
+    if (!open || !needsWeight || !hasWeight || !form.serviceId) {
       const timer = setTimeout(() => {
         setQuote(null);
         setQuoteError(null);
@@ -190,7 +272,7 @@ export function OrderIntakeDrawer({ open, onClose, onCreated }) {
       active = false;
       clearTimeout(timer);
     };
-  }, [open, weight, hasWeight, form.serviceId, form.rush, form.addonIds, catalog]);
+  }, [open, needsWeight, weight, hasWeight, form.serviceId, form.rush, form.addonIds, catalog]);
 
   const serviceOptions = useMemo(
     () =>
@@ -216,6 +298,29 @@ export function OrderIntakeDrawer({ open, onClose, onCreated }) {
   const setField = (name, value) => {
     setForm((prev) => ({ ...prev, [name]: value }));
     if (errors[name]) setErrors((prev) => ({ ...prev, [name]: null }));
+  };
+
+  const selectFulfillment = (type) => {
+    const typePickupFlow = includesPickup(type);
+    setForm((prev) => ({
+      ...prev,
+      fulfillmentType: type,
+      // Pending (pickup) orders are priced after the rider weighs them
+      paid: typePickupFlow ? null : prev.paid,
+    }));
+    setErrors((prev) => ({
+      ...prev,
+      deliveryAddress: null,
+      deliveryZoneId: null,
+      pickupDate: null,
+      pickupSlot: null,
+      returnDate: null,
+      returnSlot: null,
+      weightKg: null,
+      paymentType: null,
+      upfrontTendered: null,
+      upfrontReference: null,
+    }));
   };
 
   const selectPaymentType = (value) => {
@@ -316,26 +421,48 @@ export function OrderIntakeDrawer({ open, onClose, onCreated }) {
       nextErrors.walkinPhone = 'Enter an 11-digit mobile number (e.g. 0917 000 0000).';
     }
 
-    if (!hasWeight) {
+    if (needsWeight && !hasWeight) {
       nextErrors.weightKg = 'Enter a weight greater than 0.';
     }
     if (!form.serviceId) {
       nextErrors.serviceId = 'Select a service.';
     }
 
-    // Payment type is an explicit required choice (no silent default)
-    if (form.paid === null) {
+    // Fulfillment legs need one address/zone and a date+slot per leg
+    if (isDeliveryFlow) {
+      if (!deliveryEnabled) {
+        nextErrors.fulfillmentType = 'Pickup & delivery is turned off in Settings.';
+      }
+      if (!form.deliveryAddress.trim()) {
+        nextErrors.deliveryAddress = 'Enter the delivery address.';
+      }
+      if (!selectedZone) {
+        nextErrors.deliveryZoneId = 'Select a delivery zone.';
+      }
+      if (hasPickupLeg) {
+        if (!form.pickupDate) nextErrors.pickupDate = 'Choose a pickup date.';
+        if (!form.pickupSlot) nextErrors.pickupSlot = 'Choose a pickup time slot.';
+      }
+      if (hasReturnLeg) {
+        if (!form.returnDate) nextErrors.returnDate = 'Choose a delivery date.';
+        if (!form.returnSlot) nextErrors.returnSlot = 'Choose a delivery time slot.';
+      }
+    }
+
+    // Payment type is an explicit required choice for known-price orders
+    // (pending pickup orders are priced after the rider records the weight).
+    if (!pickupFlow && form.paid === null) {
       nextErrors.paymentType = 'Choose how the customer will pay: upfront or on pickup.';
     }
 
     // Upfront payment: tendered must cover the total (excess becomes change).
     // Xendit QR upfront needs no tendered/reference — amount comes from the
     // server-created order and payment is verified by webhook.
-    if (form.paid && upfrontMethod !== 'xendit') {
+    if (!pickupFlow && form.paid && upfrontMethod !== 'xendit') {
       if (!upfrontTendered.trim() || !Number.isFinite(upfrontTenderedNum) || upfrontTenderedNum <= 0) {
         nextErrors.upfrontTendered = 'Enter the amount received from the customer.';
-      } else if (quote && upfrontTenderedNum < quote.total) {
-        nextErrors.upfrontTendered = `Amount received is short by ${formatPeso(quote.total - upfrontTenderedNum)} — it must cover the total.`;
+      } else if (grandTotal !== null && upfrontTenderedNum < grandTotal) {
+        nextErrors.upfrontTendered = `Amount received is short by ${formatPeso(grandTotal - upfrontTenderedNum)} — it must cover the total.`;
       }
       if (upfrontMethod !== 'cash' && !upfrontReference.trim()) {
         nextErrors.upfrontReference = 'Reference is required for non-cash payments.';
@@ -345,7 +472,12 @@ export function OrderIntakeDrawer({ open, onClose, onCreated }) {
     setErrors(nextErrors);
     if (Object.keys(nextErrors).length) {
       // Scroll the drawer to the first invalid field (visual order) and focus it
-      const fieldOrder = ['walkinGivenName', 'walkinSurname', 'walkinPhone', 'serviceId', 'weightKg', 'paymentType', 'upfrontTendered', 'upfrontReference'];
+      const fieldOrder = [
+        'walkinGivenName', 'walkinSurname', 'walkinPhone',
+        'fulfillmentType', 'deliveryAddress', 'deliveryZoneId',
+        'pickupDate', 'pickupSlot', 'returnDate', 'returnSlot',
+        'serviceId', 'weightKg', 'paymentType', 'upfrontTendered', 'upfrontReference',
+      ];
       const firstInvalid = fieldOrder.find((field) => nextErrors[field]);
       const fieldDomIds = { walkinPhone: 'phone', paymentType: 'payment-type-upfront' };
       const fieldDomId = fieldDomIds[firstInvalid] || firstInvalid;
@@ -355,7 +487,7 @@ export function OrderIntakeDrawer({ open, onClose, onCreated }) {
       return;
     }
 
-    if (!quote) {
+    if (needsWeight && !quote) {
       // Fields are valid but no price preview yet (quote in flight/failed);
       // preserve preview-before-create by guiding back to the pricing inputs
       const el = document.getElementById(form.serviceId ? 'weightKg' : 'serviceId');
@@ -374,14 +506,16 @@ export function OrderIntakeDrawer({ open, onClose, onCreated }) {
       walkinPhone: phoneDigits(form.walkinPhone) || null,
       serviceId: form.serviceId,
       userId: user?.id,
-      weightKg: weight,
+      fulfillmentType: form.fulfillmentType,
+      // Pickup orders awaiting the rider's actual weight: no estimate stored
+      weightKg: needsWeight ? weight : undefined,
       rush: form.rush,
       addonIds: form.addonIds,
       // Upfront cash is recorded server-side as a real payment row (atomic with
       // the order); the paid flag derives from it, so don't send paid:true here.
       paid: false,
       initialPayment:
-        form.paid && upfrontMethod !== 'xendit'
+        needsWeight && form.paid && upfrontMethod !== 'xendit'
           ? {
               tenderedAmount: upfrontTenderedNum,
               method: upfrontMethod,
@@ -391,8 +525,21 @@ export function OrderIntakeDrawer({ open, onClose, onCreated }) {
       notes: form.notes.trim(),
     };
 
+    if (isDeliveryFlow) {
+      orderData.deliveryAddress = form.deliveryAddress.trim();
+      orderData.deliveryZoneId = selectedZone.id;
+      if (hasPickupLeg) {
+        orderData.pickupDate = form.pickupDate;
+        orderData.pickupSlot = form.pickupSlot;
+      }
+      if (hasReturnLeg) {
+        orderData.returnDate = form.returnDate;
+        orderData.returnSlot = form.returnSlot;
+      }
+    }
+
     pendingXenditRef.current =
-      form.paid && upfrontMethod === 'xendit' ? 'QRPH' : null;
+      needsWeight && form.paid && upfrontMethod === 'xendit' ? 'QRPH' : null;
     createOrder(orderData);
   };
 
@@ -402,7 +549,11 @@ export function OrderIntakeDrawer({ open, onClose, onCreated }) {
       open={open}
       onClose={onClose}
       title="New order"
-      description="Weigh the bag, pick the service, hand back a stub."
+      description={
+        pickupFlow
+          ? 'Book a pickup, choose the wash, hand back a claim stub.'
+          : 'Weigh the bag, pick the service, hand back a stub.'
+      }
       widthClass="max-w-[560px]"
       footer={
         <div className="space-y-3">
@@ -424,10 +575,21 @@ export function OrderIntakeDrawer({ open, onClose, onCreated }) {
           )}
           <div className="flex items-center justify-between gap-4">
             <div>
-              <p className="text-[11.5px] text-muted">Total to collect</p>
-              <p className="tnum font-display text-[22px] leading-tight text-ink">
-                {quote ? formatPeso(quote.total) : '—'}
+              <p className="text-[11.5px] text-muted">
+                {pickupFlow ? 'Delivery fee' : 'Total to collect'}
               </p>
+              <p className="tnum font-display text-[22px] leading-tight text-ink">
+                {pickupFlow
+                  ? isDeliveryFlow
+                    ? formatPeso(deliveryFee)
+                    : '—'
+                  : grandTotal !== null
+                    ? formatPeso(grandTotal)
+                    : '—'}
+              </p>
+              {pickupFlow && (
+                <p className="text-[11px] text-muted">Laundry price confirmed at pickup</p>
+              )}
             </div>
             <div className="flex items-center gap-2">
               <Button variant="ghost" onClick={onClose} disabled={creating || qrStarting}>
@@ -581,14 +743,175 @@ export function OrderIntakeDrawer({ open, onClose, onCreated }) {
           </div>
         </section>
 
-        {/* Service & Weight */}
-        <section aria-labelledby="intake-service-heading" className="border-t border-line pt-5">
+        {/* Fulfillment & delivery */}
+        <section aria-labelledby="intake-fulfillment-heading" className="border-t border-line pt-5">
           <div className="mb-3 flex items-baseline gap-2">
             <span className="flex h-5 w-5 shrink-0 translate-y-0.5 items-center justify-center rounded-full bg-brand-soft text-[11px] font-bold text-brand">
               2
             </span>
+            <h3 id="intake-fulfillment-heading" className="text-[13.5px] font-semibold text-ink">
+              Fulfillment
+            </h3>
+            <span className="text-[12px] text-muted">How the laundry comes and goes</span>
+          </div>
+
+          <div className="grid gap-2 sm:grid-cols-2" role="group" aria-label="Fulfillment type">
+            {FULFILLMENT_ORDER.map((type) => {
+              const meta = FULFILLMENTS[type];
+              const disabled = type !== 'dropoff' && !deliveryEnabled;
+              const active = form.fulfillmentType === type;
+              return (
+                <button
+                  key={type}
+                  type="button"
+                  aria-pressed={active}
+                  disabled={disabled}
+                  onClick={() => selectFulfillment(type)}
+                  className={cn(
+                    'flex w-full items-start justify-between gap-3 rounded-panel border px-3.5 py-3 text-left transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand/40',
+                    active
+                      ? 'border-brand bg-brand-soft'
+                      : 'border-line bg-cloth-2/50 hover:border-line-strong',
+                    disabled && 'cursor-not-allowed opacity-50'
+                  )}
+                >
+                  <span className="min-w-0">
+                    <span
+                      className={cn(
+                        'flex items-center gap-1.5 text-[13.5px] font-medium',
+                        active ? 'text-ink' : 'text-ink-2'
+                      )}
+                    >
+                      {type === 'dropoff' ? (
+                        <MapPin className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+                      ) : (
+                        <Truck className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+                      )}
+                      {meta.label}
+                    </span>
+                    <span className="mt-1 block text-[12px] leading-snug text-muted">
+                      {disabled ? 'Turned off in Settings → Delivery.' : meta.description}
+                    </span>
+                  </span>
+                  {active && <Check className="mt-0.5 h-4 w-4 shrink-0 text-brand" aria-hidden="true" />}
+                </button>
+              );
+            })}
+          </div>
+          {errors.fulfillmentType && (
+            <p className="mt-2 text-[12.5px] text-danger" role="alert">
+              {errors.fulfillmentType}
+            </p>
+          )}
+
+          {isDeliveryFlow && (
+            <div className="mt-3 space-y-3 rounded-panel border border-line bg-cloth-2/40 p-4">
+              <div className="grid gap-3 sm:grid-cols-2">
+                <Input
+                  label="Delivery address"
+                  name="deliveryAddress"
+                  value={form.deliveryAddress}
+                  onChange={(event) => setField('deliveryAddress', event.target.value)}
+                  error={errors.deliveryAddress}
+                  placeholder="House / unit, street, barangay"
+                  className="sm:col-span-2"
+                  required
+                />
+                <Select
+                  label="Delivery zone"
+                  name="deliveryZoneId"
+                  value={form.deliveryZoneId ?? ''}
+                  onChange={(event) =>
+                    setField('deliveryZoneId', event.target.value ? Number(event.target.value) : null)
+                  }
+                  options={zones.map((z) => ({
+                    value: z.id,
+                    label: `${z.name} · ${formatPeso(z.fee)}${z.etaText ? ` · ${z.etaText}` : ''}`,
+                  }))}
+                  placeholder={zones.length ? 'Select zone' : 'No zones configured'}
+                  error={errors.deliveryZoneId}
+                  helperText={`Covered areas within ${deliveryConfig?.deliveryMunicipality || 'the municipality'} only.`}
+                  required
+                />
+                <div className="flex items-end">
+                  <p className="w-full rounded-field border border-dashed border-line bg-cloth px-3 py-2 text-[12.5px] leading-snug text-muted">
+                    {selectedZone
+                      ? `${formatPeso(selectedZone.fee)} per leg${
+                          legs.length > 1 ? ` · ${legs.length} legs = ${formatPeso(deliveryFee)}` : ''
+                        }`
+                      : 'Fee is the flat zone rate, charged per leg.'}
+                  </p>
+                </div>
+
+                {hasPickupLeg && (
+                  <>
+                    <Input
+                      label="Pickup date"
+                      name="pickupDate"
+                      type="date"
+                      min={shopDate()}
+                      value={form.pickupDate}
+                      onChange={(event) => setField('pickupDate', event.target.value)}
+                      error={errors.pickupDate}
+                      icon={<CalendarDays className="h-3.5 w-3.5" aria-hidden="true" />}
+                      required
+                    />
+                    <Select
+                      label="Pickup time slot"
+                      name="pickupSlot"
+                      value={form.pickupSlot}
+                      onChange={(event) => setField('pickupSlot', event.target.value)}
+                      options={deliverySlots.map((slot) => ({ value: slot, label: slot }))}
+                      placeholder="Select time slot"
+                      error={errors.pickupSlot}
+                      required
+                    />
+                  </>
+                )}
+                {hasReturnLeg && (
+                  <>
+                    <Input
+                      label={hasPickupLeg ? 'Delivery date (return)' : 'Delivery date'}
+                      name="returnDate"
+                      type="date"
+                      min={shopDate()}
+                      value={form.returnDate}
+                      onChange={(event) => setField('returnDate', event.target.value)}
+                      error={errors.returnDate}
+                      icon={<CalendarDays className="h-3.5 w-3.5" aria-hidden="true" />}
+                      required
+                    />
+                    <Select
+                      label={hasPickupLeg ? 'Delivery time slot (return)' : 'Delivery time slot'}
+                      name="returnSlot"
+                      value={form.returnSlot}
+                      onChange={(event) => setField('returnSlot', event.target.value)}
+                      options={deliverySlots.map((slot) => ({ value: slot, label: slot }))}
+                      placeholder="Select time slot"
+                      error={errors.returnSlot}
+                      required
+                    />
+                  </>
+                )}
+              </div>
+              {!zones.length && (
+                <p className="flex items-start gap-1.5 text-[12px] text-ticket" role="status">
+                  <CircleAlert className="mt-0.5 h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+                  No delivery zones yet. Add zones in Settings → Delivery before booking delivery orders.
+                </p>
+              )}
+            </div>
+          )}
+        </section>
+
+        {/* Service & Weight */}
+        <section aria-labelledby="intake-service-heading" className="border-t border-line pt-5">
+          <div className="mb-3 flex items-baseline gap-2">
+            <span className="flex h-5 w-5 shrink-0 translate-y-0.5 items-center justify-center rounded-full bg-brand-soft text-[11px] font-bold text-brand">
+              3
+            </span>
             <h3 id="intake-service-heading" className="text-[13.5px] font-semibold text-ink">
-              Service &amp; weight
+              Service &amp; {needsWeight ? 'weight' : 'pickup'}
             </h3>
             <span className="text-[12px] text-muted">The bag and the wash</span>
           </div>
@@ -604,21 +927,31 @@ export function OrderIntakeDrawer({ open, onClose, onCreated }) {
             error={errors.serviceId}
             required
           />
-          <Input
-            label="Weight (kg)"
-            name="weightKg"
-            type="number"
-            inputMode="decimal"
-            step="0.1"
-            min="0.1"
-            value={form.weightKg}
-            onChange={(event) => setField('weightKg', event.target.value)}
-            error={errors.weightKg}
-            placeholder="3.0"
-            helperText={catalog && hasWeight && weight < (catalog.minKg || 3)
-              ? `Billed at the ${catalog.minKg || 3} kg minimum.`
-              : undefined}
-          />
+          {needsWeight ? (
+            <Input
+              label="Weight (kg)"
+              name="weightKg"
+              type="number"
+              inputMode="decimal"
+              step="0.1"
+              min="0.1"
+              value={form.weightKg}
+              onChange={(event) => setField('weightKg', event.target.value)}
+              error={errors.weightKg}
+              placeholder="3.0"
+              helperText={catalog && hasWeight && weight < (catalog.minKg || 3)
+                ? `Billed at the ${catalog.minKg || 3} kg minimum.`
+                : undefined}
+            />
+          ) : (
+            <div className="rounded-panel border border-dashed border-brand-line bg-brand-soft/40 px-3.5 py-3 sm:col-span-2">
+              <p className="text-[12.5px] font-medium text-ink">Weight is recorded at pickup</p>
+              <p className="mt-0.5 text-[12px] leading-snug text-muted">
+                No estimate at intake. The rider enters the actual weight (kg) at the doorstep; the
+                price is then computed from the catalog and the order moves into the wash queue.
+              </p>
+            </div>
+          )}
           </div>
         </section>
 
@@ -626,7 +959,7 @@ export function OrderIntakeDrawer({ open, onClose, onCreated }) {
         <section aria-labelledby="intake-extras-heading" className="border-t border-line pt-5">
           <div className="mb-3 flex items-baseline gap-2">
             <span className="flex h-5 w-5 shrink-0 translate-y-0.5 items-center justify-center rounded-full bg-brand-soft text-[11px] font-bold text-brand">
-              3
+              4
             </span>
             <h3 id="intake-extras-heading" className="text-[13.5px] font-semibold text-ink">
               Extras
@@ -693,145 +1026,161 @@ export function OrderIntakeDrawer({ open, onClose, onCreated }) {
           </button>
           </div>
 
-        <p className="mb-2 mt-4 text-[12px] font-medium text-ink-2">Payment type</p>
-        <div className="grid gap-2 sm:grid-cols-2" role="group" aria-label="Payment type">
-          <button
-            id="payment-type-upfront"
-            type="button"
-            aria-pressed={form.paid === true}
-            onClick={() => selectPaymentType(true)}
-            className={cn(
-              'flex w-full items-center justify-between gap-3 rounded-panel border px-4 py-3 text-left transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand/40',
-              form.paid === true
-                ? 'border-brand bg-brand-soft'
-                : 'border-line bg-cloth-2/50 hover:border-line-strong'
-            )}
-          >
-            <span>
-              <span
+        {pickupFlow ? (
+          <div className="mt-4 rounded-panel border border-line bg-cloth-2/50 px-4 py-3.5">
+            <p className="text-[13px] font-medium text-ink">Payment is collected later</p>
+            <p className="mt-0.5 text-[12px] leading-snug text-muted">
+              No upfront payment for pickup orders. Once the rider records the actual weight at
+              pickup, the order is priced and payment can be collected{pickupFlow && legs.includes('return')
+                ? ' when the laundry is delivered back'
+                : ' when the customer claims the order'}.
+            </p>
+          </div>
+        ) : (
+          <>
+            <p className="mb-2 mt-4 text-[12px] font-medium text-ink-2">Payment type</p>
+            <div className="grid gap-2 sm:grid-cols-2" role="group" aria-label="Payment type">
+              <button
+                id="payment-type-upfront"
+                type="button"
+                aria-pressed={form.paid === true}
+                onClick={() => selectPaymentType(true)}
                 className={cn(
-                  'block text-[13.5px] font-medium',
-                  form.paid === true ? 'text-ink' : 'text-ink-2'
+                  'flex w-full items-center justify-between gap-3 rounded-panel border px-4 py-3 text-left transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand/40',
+                  form.paid === true
+                    ? 'border-brand bg-brand-soft'
+                    : 'border-line bg-cloth-2/50 hover:border-line-strong'
                 )}
               >
-                Paid upfront
-              </span>
-              <span className="mt-0.5 block text-[12px] text-muted">
-                Collect payment now at the counter.
-              </span>
-            </span>
-            {form.paid === true && <Check className="h-4 w-4 shrink-0 text-brand" aria-hidden="true" />}
-          </button>
-          <button
-            type="button"
-            aria-pressed={form.paid === false}
-            onClick={() => selectPaymentType(false)}
-            className={cn(
-              'flex w-full items-center justify-between gap-3 rounded-panel border px-4 py-3 text-left transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand/40',
-              form.paid === false
-                ? 'border-brand bg-brand-soft'
-                : 'border-line bg-cloth-2/50 hover:border-line-strong'
-            )}
-          >
-            <span>
-              <span
-                className={cn(
-                  'block text-[13.5px] font-medium',
-                  form.paid === false ? 'text-ink' : 'text-ink-2'
-                )}
-              >
-                Pay on pickup
-              </span>
-              <span className="mt-0.5 block text-[12px] text-muted">
-                Collect when the customer claims the order.
-              </span>
-            </span>
-            {form.paid === false && <Check className="h-4 w-4 shrink-0 text-brand" aria-hidden="true" />}
-          </button>
-        </div>
-        {errors.paymentType && (
-          <p className="mt-2 text-[12.5px] text-danger" role="alert">
-            {errors.paymentType}
-          </p>
-        )}
-
-          {form.paid && (
-            <div className="mt-2 grid gap-3 rounded-panel border border-brand-line bg-brand-soft/50 px-4 py-3.5">
-              <div className="flex items-center justify-between gap-2">
-                <span className="text-[12px] font-medium text-muted">Payment amount</span>
-                <span className="tnum text-[15px] font-semibold text-ink">
-                  {quote ? formatPeso(quote.total) : '—'}
+                <span>
+                  <span
+                    className={cn(
+                      'block text-[13.5px] font-medium',
+                      form.paid === true ? 'text-ink' : 'text-ink-2'
+                    )}
+                  >
+                    Paid upfront
+                  </span>
+                  <span className="mt-0.5 block text-[12px] text-muted">
+                    Collect payment now at the counter.
+                  </span>
                 </span>
-              </div>
-              <div className="grid gap-3 sm:grid-cols-2">
-                {upfrontMethod !== 'xendit' && (
-                  <Input
-                    label={upfrontMethod === 'cash' ? 'Cash received from customer' : 'Amount received'}
-                    name="upfrontTendered"
-                    type="number"
-                    inputMode="decimal"
-                    value={upfrontTendered}
+                {form.paid === true && <Check className="h-4 w-4 shrink-0 text-brand" aria-hidden="true" />}
+              </button>
+              <button
+                type="button"
+                aria-pressed={form.paid === false}
+                onClick={() => selectPaymentType(false)}
+                className={cn(
+                  'flex w-full items-center justify-between gap-3 rounded-panel border px-4 py-3 text-left transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand/40',
+                  form.paid === false
+                    ? 'border-brand bg-brand-soft'
+                    : 'border-line bg-cloth-2/50 hover:border-line-strong'
+                )}
+              >
+                <span>
+                  <span
+                    className={cn(
+                      'block text-[13.5px] font-medium',
+                      form.paid === false ? 'text-ink' : 'text-ink-2'
+                    )}
+                  >
+                    {form.fulfillmentType === 'delivery' ? 'Pay on delivery' : 'Pay on pickup'}
+                  </span>
+                  <span className="mt-0.5 block text-[12px] text-muted">
+                    {form.fulfillmentType === 'delivery'
+                      ? 'Collect when the laundry is delivered back.'
+                      : 'Collect when the customer claims the order.'}
+                  </span>
+                </span>
+                {form.paid === false && <Check className="h-4 w-4 shrink-0 text-brand" aria-hidden="true" />}
+              </button>
+            </div>
+            {errors.paymentType && (
+              <p className="mt-2 text-[12.5px] text-danger" role="alert">
+                {errors.paymentType}
+              </p>
+            )}
+
+            {form.paid && (
+              <div className="mt-2 grid gap-3 rounded-panel border border-brand-line bg-brand-soft/50 px-4 py-3.5">
+                <div className="flex items-center justify-between gap-2">
+                  <span className="text-[12px] font-medium text-muted">Payment amount</span>
+                  <span className="tnum text-[15px] font-semibold text-ink">
+                    {grandTotal !== null ? formatPeso(grandTotal) : '—'}
+                  </span>
+                </div>
+                <div className="grid gap-3 sm:grid-cols-2">
+                  {upfrontMethod !== 'xendit' && (
+                    <Input
+                      label={upfrontMethod === 'cash' ? 'Cash received from customer' : 'Amount received'}
+                      name="upfrontTendered"
+                      type="number"
+                      inputMode="decimal"
+                      value={upfrontTendered}
+                      onChange={(event) =>
+                        handleUpfrontChange(setUpfrontTendered, 'upfrontTendered', event.target.value)
+                      }
+                      error={errors.upfrontTendered}
+                      placeholder={grandTotal !== null ? formatPeso(grandTotal) : '0.00'}
+                      helperText="Cash handed over — change is calculated from this."
+                      required
+                    />
+                  )}
+                  <Select
+                    label="Payment method"
+                    name="upfrontMethod"
+                    value={upfrontMethod}
                     onChange={(event) =>
-                      handleUpfrontChange(setUpfrontTendered, 'upfrontTendered', event.target.value)
+                      handleUpfrontChange(setUpfrontMethod, 'upfrontMethod', event.target.value)
                     }
-                    error={errors.upfrontTendered}
-                    placeholder={quote ? formatPeso(quote.total) : '0.00'}
-                    helperText="Cash handed over — change is calculated from this."
-                    required
+                    className={upfrontMethod === 'xendit' ? 'sm:col-span-2' : undefined}
+                    options={[
+                      { value: 'cash', label: 'Cash' },
+                      { value: 'ewallet', label: 'E-wallet (manual)' },
+                      { value: 'xendit', label: 'GCash / Maya / QRPh — show QR' },
+                      { value: 'bank_transfer', label: 'Bank transfer' },
+                      { value: 'card', label: 'Card' },
+                      { value: 'other', label: 'Other' },
+                    ]}
+                  />
+                </div>
+                {upfrontMethod === 'xendit' ? (
+                  <p className="text-[12.5px] leading-relaxed text-ink-2" role="status">
+                    After creating the order, a payment QR will be shown for the customer to scan
+                    (GCash, Maya, or any QRPh app incl. MariBank). If they don&apos;t pay now, the
+                    balance is simply due on pickup.
+                  </p>
+                ) : (
+                  <Input
+                    label={upfrontMethod === 'cash' ? 'Reference number (optional)' : 'Reference number'}
+                    name="upfrontReference"
+                    value={upfrontReference}
+                    onChange={(event) =>
+                      handleUpfrontChange(setUpfrontReference, 'upfrontReference', event.target.value)
+                    }
+                    error={errors.upfrontReference}
+                    placeholder="Transaction / auth code"
+                    required={upfrontMethod !== 'cash'}
                   />
                 )}
-                <Select
-                  label="Payment method"
-                  name="upfrontMethod"
-                  value={upfrontMethod}
-                  onChange={(event) =>
-                    handleUpfrontChange(setUpfrontMethod, 'upfrontMethod', event.target.value)
-                  }
-                  className={upfrontMethod === 'xendit' ? 'sm:col-span-2' : undefined}
-                  options={[
-                    { value: 'cash', label: 'Cash' },
-                    { value: 'ewallet', label: 'E-wallet (manual)' },
-                    { value: 'xendit', label: 'GCash / Maya / QRPh — show QR' },
-                    { value: 'bank_transfer', label: 'Bank transfer' },
-                    { value: 'card', label: 'Card' },
-                    { value: 'other', label: 'Other' },
-                  ]}
-                />
+                {upfrontChange !== null && upfrontTenderedNum > 0 && (
+                  <p
+                    className={cn(
+                      'text-[12.5px] font-medium',
+                      upfrontChange >= 0 ? 'text-ready' : 'text-danger'
+                    )}
+                    role="status"
+                  >
+                    {upfrontChange >= 0
+                      ? `Change to customer: ${formatPeso(upfrontChange)}`
+                      : `Short ${formatPeso(-upfrontChange)} — amount received must cover the total.`}
+                  </p>
+                )}
               </div>
-              {upfrontMethod === 'xendit' ? (
-                <p className="text-[12.5px] leading-relaxed text-ink-2" role="status">
-                  After creating the order, a payment QR will be shown for the customer to scan
-                  (GCash, Maya, or any QRPh app incl. MariBank). If they don&apos;t pay now, the
-                  balance is simply due on pickup.
-                </p>
-              ) : (
-                <Input
-                  label={upfrontMethod === 'cash' ? 'Reference number (optional)' : 'Reference number'}
-                  name="upfrontReference"
-                  value={upfrontReference}
-                  onChange={(event) =>
-                    handleUpfrontChange(setUpfrontReference, 'upfrontReference', event.target.value)
-                  }
-                  error={errors.upfrontReference}
-                  placeholder="Transaction / auth code"
-                  required={upfrontMethod !== 'cash'}
-                />
-              )}
-              {upfrontChange !== null && upfrontTenderedNum > 0 && (
-                <p
-                  className={cn(
-                    'text-[12.5px] font-medium',
-                    upfrontChange >= 0 ? 'text-ready' : 'text-danger'
-                  )}
-                  role="status"
-                >
-                  {upfrontChange >= 0
-                    ? `Change to customer: ${formatPeso(upfrontChange)}`
-                    : `Short ${formatPeso(-upfrontChange)} — amount received must cover the total.`}
-                </p>
-              )}
-            </div>
-          )}
+            )}
+          </>
+        )}
         </section>
 
         {/* Price Breakdown: directly after the pricing inputs */}
@@ -839,7 +1188,27 @@ export function OrderIntakeDrawer({ open, onClose, onCreated }) {
           <div className="border-b border-line px-4 py-2.5">
             <p className="text-[12px] font-semibold uppercase tracking-[0.12em] text-muted">Price breakdown</p>
           </div>
-          {quote ? (
+          {pickupFlow ? (
+            <dl className="space-y-1.5 px-4 py-3 text-[13px]">
+              <div className="flex justify-between gap-4">
+                <dt className="text-muted">Laundry service</dt>
+                <dd className="text-ink-2">Priced after pickup weigh-in</dd>
+              </div>
+              {isDeliveryFlow && (
+                <div className="flex justify-between gap-4">
+                  <dt className="text-muted">
+                    Delivery fee{legs.length > 1 ? ` (${legs.length} legs)` : ''}
+                    {selectedZone ? ` · ${selectedZone.name}` : ''}
+                  </dt>
+                  <dd className="tnum text-ink">{formatPeso(deliveryFee)}</dd>
+                </div>
+              )}
+              <div className="flex justify-between gap-4 border-t border-line pt-2 text-[14px] font-semibold">
+                <dt className="text-ink">Total</dt>
+                <dd className="text-ink">Confirmed at pickup</dd>
+              </div>
+            </dl>
+          ) : quote ? (
             <dl className="space-y-1.5 px-4 py-3 text-[13px]">
               <div className="flex justify-between gap-4">
                 <dt className="text-muted">
@@ -855,9 +1224,18 @@ export function OrderIntakeDrawer({ open, onClose, onCreated }) {
                 <dt className="text-muted">Rush fee</dt>
                 <dd className="tnum text-ink">{formatPeso(quote.rushFee)}</dd>
               </div>
+              {isDeliveryFlow && (
+                <div className="flex justify-between gap-4">
+                  <dt className="text-muted">
+                    Delivery fee{legs.length > 1 ? ` (${legs.length} legs)` : ''}
+                    {selectedZone ? ` · ${selectedZone.name}` : ''}
+                  </dt>
+                  <dd className="tnum text-ink">{formatPeso(deliveryFee)}</dd>
+                </div>
+              )}
               <div className="flex justify-between gap-4 border-t border-line pt-2 text-[14px] font-semibold">
                 <dt className="text-ink">Total</dt>
-                <dd className="tnum text-ink">{formatPeso(quote.total)}</dd>
+                <dd className="tnum text-ink">{formatPeso(grandTotal)}</dd>
               </div>
             </dl>
           ) : (

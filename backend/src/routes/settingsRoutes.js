@@ -4,7 +4,8 @@
  */
 const express = require('express');
 const settingsController = require('../controllers/settingsController');
-const { requireJsonObject } = require('../middleware/validate');
+const deliveryController = require('../controllers/deliveryController');
+const { requireJsonObject, validateId } = require('../middleware/validate');
 
 const router = express.Router();
 
@@ -13,6 +14,12 @@ router.get('/', settingsController.get);
 
 // PATCH /api/settings - Update business settings
 router.patch('/', requireJsonObject, settingsController.update);
+
+// Delivery zones (OWNER only — mounted under OWNER-gated settings router)
+router.get('/delivery-zones', deliveryController.listZones);
+router.post('/delivery-zones', requireJsonObject, deliveryController.createZone);
+router.patch('/delivery-zones/:id', validateId(), requireJsonObject, deliveryController.updateZone);
+router.delete('/delivery-zones/:id', validateId(), deliveryController.deleteZone);
 
 // GET /api/settings/hours/:day - Get hours for a day
 router.get('/hours/:day', settingsController.getHours);

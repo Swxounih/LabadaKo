@@ -3,9 +3,11 @@
  * Handles order management endpoints with normalized schema
  */
 const { createOrderService } = require('../services/orderService');
+const { createDeliveryService } = require('../services/deliveryService');
 const { streamOrderEvents } = require('../realtime/orderEvents');
 
 const orderService = createOrderService();
+const deliveryService = createDeliveryService();
 
 module.exports = {
   /**
@@ -138,6 +140,25 @@ module.exports = {
         notes,
       });
       res.status(201).json(result);
+    } catch (err) {
+      next(err);
+    }
+  },
+
+  /**
+   * POST /api/orders/:id/weigh
+   * Record the rider's actual pickup weight and compute the pending price
+   * Body: weightKg
+   */
+  async weigh(req, res, next) {
+    try {
+      const id = req.params.idNum;
+      const { weightKg } = req.body || {};
+      if (weightKg === undefined || weightKg === null || weightKg === '') {
+        return next({ message: 'Weight (kg) is required', statusCode: 400 });
+      }
+      const order = await deliveryService.weighOrder(id, weightKg, req.user?.id || null);
+      res.json(order);
     } catch (err) {
       next(err);
     }

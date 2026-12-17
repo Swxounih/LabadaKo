@@ -28,7 +28,8 @@ npm run install:all
 Copy-Item backend/.env.example backend/.env
 # Edit backend/.env with your MySQL credentials
 
-# 3. Create the v2 schema with 13 tables (runs database/schema_v2.sql)
+# 3. Create the v2 schema with 16 tables (runs database/schema_v2.sql; incl. pickup & delivery)
+#    Existing v2 database? node backend/scripts/migrate-delivery.js   (idempotent; back up first)
 #    Existing v1 database? Apply schema_v2.sql first, then:
 #    node backend/scripts/migrate-v2.js   (backfills from v1 columns; back up first)
 npm run db:init
@@ -78,8 +79,11 @@ Never commit `backend/.env` or any real credentials. Only `backend/.env.example`
 | Init | `npm run db:init` | Executes `database/schema_v2.sql`; creates the database and all 13 tables + indexes |
 | Seed | `npm run db:seed` | Executes `database/seeds_v2.sql`; RBAC matrix, default `owner`/`staff` users (`changeme123` — change!), catalog, sample orders |
 | Migrate v1→v2 | `node backend/scripts/migrate-v2.js` | Backfills v2 fields from an existing v1 database (run after `schema_v2.sql` exists on that DB; back up first) |
+| Migrate delivery | `npm run db:migrate:delivery` (from `backend/`) or `node backend/scripts/migrate-delivery.js` | Idempotently adds pickup & delivery tables/columns/settings backfill to an existing v2 DB (fresh installs already get them from `schema_v2.sql`) |
 
 Both scripts read the same environment variables as the API. There is still **no general migration framework** — future schema changes need a reviewed versioned script, not in-place edits to `schema_v2.sql` once real data exists. The v1 files `database/schema.sql`/`seeds.sql` are retained for reference only; nothing executes them. See [05-database-design.md](05-database-design.md) §5.12.
+
+**Automatic boot migration (pickup & delivery):** the API runs `ensureDeliverySchema()` on startup (after `ensureXenditPaymentSchema`), which idempotently checks/adds `users.phone`, the `orders` fulfillment/weighing columns and `idx_fulfillment_type`, the `business_settings` delivery columns (backfilling neutral placeholder defaults), and creates `delivery_zones`/`deliveries`/`delivery_events` (plus a placeholder Zone 1 if none exist). A failure here is logged but does not stop the server (delivery endpoints would fail). Railway deploys therefore self-migrate; manual `migrate-delivery.js` exists for local/offline use and parity with `schema_v2.sql`. Take a backup before deploying, then smoke-check `GET /api/public/info` returns zones/slots and `delivery_enabled` present.
 
 ## 11.5 Production build (implemented locally)
 
@@ -179,8 +183,9 @@ Before any public deployment:
 | Start (development) | `npm run dev` |
 | Start (production) | `NODE_ENV=production npm start` under PM2/systemd |
 | Check health | `curl http://<host>/health` |
-| Apply schema to a new DB | `npm run db:init` (v2, 13 tables) |
+| Apply schema to a new DB | `npm run db:init` (v2, 16 tables incl. delivery) |
 | Migrate a v1 DB to v2 | Back up, apply `schema_v2.sql` (`db:init` on that DB), then `node backend/scripts/migrate-v2.js` |
+| Migrate delivery on an existing v2 DB | Back up, then `node backend/scripts/migrate-delivery.js` (or rely on boot-time `ensureDeliverySchema()`); verify `/api/public/info` |
 | Seed development data | `npm run db:seed` (never on production data; change seeded passwords immediately if ever shared) |
 | Rebuild frontend | `npm run build`, then restart or reload the static host |
 | Inspect API errors | Reverse-proxy access logs plus process stdout/stderr |
@@ -196,7 +201,8 @@ Before any public deployment:
 5. **Partial atomicity.** Order creation is transactional, but status advances still write the order update and history insert separately — a failure between them could leave an incomplete audit trail.
 6. **Browser printing only.** No receipt-printer or PDF-download integration exists.
 7. **No automated backups or monitoring out of the box.** Sessions are in-memory (restart = logout for everyone; single-instance only).
-8. **Session/debug artifacts.** `cookies*.txt` session jars, `frontend/debug-login.png`, and `frontend/test-results/` are gitignored — keep them out of commits and delete local cookie jars (they contain live session cookies). Dev-DB test rows from verification (`TEST` service/add-on, Wave test customer/order) should be cleaned before any shared deployment.
+8. **Pickup & delivery scope (deferred by design).** One delivery address per order; no per-leg rescheduling after creation; delivery fees are flat per zone per leg (no distance pricing); rider assignment is a single active staff user with no rider app/route/GPS; no automatic retries or customer notifications; public tracking SSE stream is in-memory/single-instance and the lookup limiter applies only to `GET /api/track/:claimNo`. Reports still attribute collections by order date and `paid` flag (delivery COD payments are recorded with timestamps but not yet attributed by payment date).
+9. **Session/debug artifacts.** `cookies*.txt` session jars, `frontend/debug-login.png`, and `frontend/test-results/` are gitignored — keep them out of commits and delete local cookie jars (they contain live session cookies). Dev-DB test rows from verification (`TEST` service/add-on, Wave test customer/order) should be cleaned before any shared deployment.
 
 ## 11.10 Rollback
 
