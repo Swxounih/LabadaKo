@@ -101,7 +101,8 @@ export function Dashboard() {
   const unpaidOrders = stats?.unpaidCount ?? 0;
   const readyOver24h = stats?.readyOver24h ?? 0;
   const rushOpen = stats?.rushOpen ?? 0;
-  const attentionCount = readyOver24h + rushOpen + unpaidOrders;
+  const pendingPrice = stats?.pendingPriceCount ?? 0;
+  const attentionCount = readyOver24h + rushOpen + unpaidOrders + pendingPrice;
 
   return (
     <div className="space-y-6 animate-rise">
@@ -168,7 +169,11 @@ export function Dashboard() {
               <p className="text-[12.5px] text-muted">Ready for pickup</p>
               <p className="tnum mt-1 font-display text-[28px] leading-none text-ready">{stats?.ready ?? 0}</p>
               <p className="mt-1.5 text-[11.5px] text-muted">
-                {readyOver24h > 0 ? `${readyOver24h} waiting over a day` : 'All fresh on the shelf'}
+                {readyOver24h > 0
+                  ? `${readyOver24h} waiting over a day`
+                  : pendingPrice > 0
+                    ? `${pendingPrice} pickup ${pendingPrice === 1 ? 'order' : 'orders'} awaiting weigh-in`
+                    : 'All fresh on the shelf'}
               </p>
             </div>
           </div>
@@ -218,6 +223,7 @@ export function Dashboard() {
           <div className="mt-4 flex items-center justify-between gap-3 border-t border-line pt-3 text-[12.5px]">
             <span className="text-muted">
               {stats?.totalOrders ?? 0} orders on record · {stats?.completedOrders ?? 0} claimed
+              {pendingPrice > 0 ? ` · ${pendingPrice} awaiting weigh-in` : ''}
             </span>
             <span className="tnum text-muted">Avg ticket {formatPeso(stats?.avgTicket ?? 0)}</span>
           </div>
@@ -270,6 +276,24 @@ export function Dashboard() {
                     <span className="min-w-0 flex-1">
                       <span className="block text-[13px] font-medium text-ink">{rushOpen} rush orders open</span>
                       <span className="block text-[12px] text-muted">Same-day promise is still running.</span>
+                    </span>
+                    <ArrowUpRight className="h-4 w-4 shrink-0 text-muted group-hover:text-ink" aria-hidden="true" />
+                  </Link>
+                </li>
+              )}
+              {pendingPrice > 0 && (
+                <li>
+                  <Link to="/orders?status=received" className="group flex items-center gap-3 py-3">
+                    <span className="flex h-8 w-8 shrink-0 items-center justify-center rounded-full bg-brand-soft text-brand">
+                      <ClipboardList className="h-4 w-4" aria-hidden="true" />
+                    </span>
+                    <span className="min-w-0 flex-1">
+                      <span className="block text-[13px] font-medium text-ink">
+                        {pendingPrice} {pendingPrice === 1 ? 'pickup request' : 'pickup requests'} to weigh
+                      </span>
+                      <span className="block text-[12px] text-muted">
+                        Price is set when the rider records the actual weight.
+                      </span>
                     </span>
                     <ArrowUpRight className="h-4 w-4 shrink-0 text-muted group-hover:text-ink" aria-hidden="true" />
                   </Link>
@@ -352,7 +376,11 @@ export function Dashboard() {
                         {order.service?.name || getServiceLabel(order.service?.code || order.serviceType)} · {formatRelativeTime(order.createdAt)}
                       </span>
                     </span>
-                    <span className="tnum shrink-0 text-[12.5px] text-ink">{formatPeso(order.total)}</span>
+                    <span className="tnum shrink-0 text-[12.5px] text-ink">
+                      {order.weightKg === null || order.weightKg === undefined
+                        ? 'Pending'
+                        : formatPeso(order.total)}
+                    </span>
                   </Link>
                 </li>
               ))

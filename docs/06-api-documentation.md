@@ -38,9 +38,10 @@ Validation failures are produced by `backend/src/middleware/validate.js`. Unexpe
 | POST | `/api/auth/login` | Log in, start session | Public |
 | POST | `/api/auth/logout` | Destroy session | Public |
 | GET | `/api/auth/me` | Current user + permissions | Session (401 if none/inactive) |
-| PATCH | `/api/auth/me` | Update own given/middle/surname (role/active/username in body ignored) | Authenticated |
+| PATCH | `/api/auth/me` | Update own given/middle/surname/phone (role/active/username in body ignored) | Authenticated |
 | POST | `/api/auth/change-password` | Change own password (current password required, min 8) | Authenticated |
 | GET | `/api/services` | Service catalog, add-ons, pricing rules, statuses | Public |
+| GET | `/api/public/info` | Public shop info + delivery config + active zones | Public |
 | POST | `/api/quote` | Price quote | Public |
 | POST | `/api/change` | Cash change calculation | Public |
 | GET | `/api/orders` | List/search/filter orders | Authenticated |
@@ -51,7 +52,19 @@ Validation failures are produced by `backend/src/middleware/validate.js`. Unexpe
 | PATCH | `/api/orders/:id/status` | Advance status (requires `changedBy`) | Authenticated |
 | PATCH | `/api/orders/:id/pay` | Mark fully paid (legacy; no payment row) | Authenticated |
 | POST/GET | `/api/orders/:id/payments` | Record/list payments | Authenticated |
+| POST | `/api/orders/:id/weigh` | Record pickup weight, compute pending price | Authenticated |
 | GET/POST/PATCH | `/api/customers`, `/api/employees`, `/api/services` (admin), `/api/settings` | Management modules (see §6.9) | Authenticated; employees/settings **OWNER only (403)** |
+| GET | `/api/deliveries` | Delivery queue (filters + status counts) | Authenticated |
+| GET | `/api/deliveries/config` | Delivery settings + active zones | Authenticated |
+| GET | `/api/deliveries/riders` | Assignable active staff riders | Authenticated |
+| GET | `/api/deliveries/:id` | Delivery leg detail | Authenticated |
+| PATCH | `/api/deliveries/:id/assign` | Assign rider `{ riderId }` | Authenticated |
+| PATCH | `/api/deliveries/:id/unassign` | Return assigned leg to `scheduled` | Authenticated |
+| PATCH | `/api/deliveries/:id/dispatch` | Mark `out_for_delivery` | Authenticated |
+| PATCH | `/api/deliveries/:id/deliver` | Complete leg (optional `weightKg` / `payment`) | Authenticated |
+| PATCH | `/api/deliveries/:id/fail` | Mark `failed` `{ reason }` | Authenticated |
+| PATCH | `/api/deliveries/:id/cancel` | Cancel leg `{ reason }` | Authenticated |
+| GET/POST/PATCH/DELETE | `/api/settings/delivery-zones`, `/api/settings/delivery-zones/:id` | Zone admin (see §6.9) | **OWNER only (403)** |
 | GET | `/api/track/:claimNo` | Public order lookup | Public |
 | GET | `/api/track/:claimNo/events` | Live public status updates (SSE `order-status` events) | Public |
 | GET | `/api/reports/unclaimed` | Ready-but-unclaimed orders | Authenticated (OWNER intended, unenforced) |
@@ -87,7 +100,7 @@ Returns `{ user, permissions }` for the session user; `401` when unauthenticated
 
 ### `PATCH /api/auth/me`
 
-Self-service name update for **any** signed-in role. Body may contain `givenName`, `middleName`, `surname` only — given/surname must be non-empty when present, middle name may be blank/`null`. Any `roleId`/`active`/`username`/`id` keys are ignored (identity comes from the session; no self-promotion). Returns `{ user, permissions }`.
+Self-service name update for **any** signed-in role. Body may contain `givenName`, `middleName`, `surname`, optional `phone` — given/surname must be non-empty when present, middle name may be blank/`null`. Any `roleId`/`active`/`username`/`id` keys are ignored (identity comes from the session; no self-promotion). Returns `{ user, permissions }`.
 
 ### `POST /api/auth/change-password`
 
@@ -118,6 +131,29 @@ Returns the **database-backed** catalog (`services`/`addons` tables; verified li
   "statuses": ["received", "washing", "ready", "claimed"]
 }
 ```
+
+### `GET /api/public/info`
+
+Public shop info + delivery configuration for the Landing and Intake pages (no auth, no sensitive fields):
+
+```json
+{
+  "shopName": "LabadaKo",
+  "address": "123 Rizal St, San Roque",
+  "phone": "09171234567",
+  "email": "hello@labadako.ph",
+  "hours": { "monday": "7:00 AM - 7:00 PM", "tuesday": "…", "sunday": "Closed" },
+  "deliveryEnabled": true,
+  "deliveryMunicipality": "Your Municipality",
+  "deliverySlots": ["8:00 AM - 12:00 PM", "1:00 PM - 5:00 PM"],
+  "deliveryInstructions": "We deliver within the covered zones only.",
+  "zones": [
+    { "id": 1, "name": "Zone 1", "fee": 50, "etaText": "2-3 days" }
+  ]
+}
+```
+
+Only **active** zones are returned. Settings defaults are neutral placeholders (`Your Municipality`, placeholder Zone 1, neutral slots/instructions) until the owner edits them in Settings.
 
 `services`/`addons` are **arrays** (v1 returned code-keyed maps). Per-service `minKg` is exposed but not used by pricing yet.
 
@@ -246,6 +282,10 @@ Known validation behavior:
 - Pricing uses current DB catalog rows (rate, per-service `min_kg`, add-on price/type) snapshotted onto the order (live-verified create with add-ons → `201`).
 - Optional `initialPayment: { tenderedAmount, method, reference }` records an upfront payment **atomically in the same transaction** as the order: tendered must cover the total (short tendering → `400`, nothing created; no partial upfront payments), applied amount equals the total, and excess tendered is stored as `change_due` with `paid` set. Invalid method, non-positive tendered, or missing non-cash reference → `400` before anything is created. The legacy `paid: true` flag (no payment row) remains accepted for API compatibility but the UI no longer sends it.
 
+**Pickup & delivery fields (optional):** `fulfillmentType` (`dropoff` default | `pickup` | `delivery` | `pickup_and_delivery`), `deliveryAddress`, `deliveryStreet` (street / house / unit no., required for any pickup/delivery flow, max 200 chars; send the manual address text when the directory fallback is used), `deliveryBarangayCode` (optional; when the selected zone is tied to a PSGC barangay the address's barangay code must match it), `deliveryZoneId`, and per-leg scheduling: `pickupDate`/`pickupSlot` for the pickup leg and `returnDate`/`returnSlot` (aliases `deliveryDate`/`deliverySlot`) for the return leg. Dates are `YYYY-MM-DD` and cannot be in the past; slots must exactly match one of `business_settings.delivery_slots`; the zone must be active; delivery must be enabled in settings. The server snapshots the zone name/ETA and flat fee per leg, adds `∑ leg fees` to `order.deliveryFee` and `order.total`, and inserts one `deliveries` row per leg in the same creation transaction.
+
+- **Pickup flow (`pickup` / `pickup_and_delivery`):** omit `weightKg` (or send `null`) and `initialPayment`. The order is created with `weightKg: null`, `pricePending: true`, zero base/addons/rush/total (delivery fee is still snapshotted; `total = deliveryFee`), and a claim number immediately. Upfront payment on a pending order → `400`. The price stays pending until the rider records the actual weight (`POST /api/orders/:id/weigh` or the `weightKg` field on pickup-leg deliver), computed from the DB catalog (service price/min kg + saved add-on snapshots + rush + delivery fee).
+
 ### `GET /api/orders/stats`
 
 Response (abridged):
@@ -260,6 +300,7 @@ Response (abridged):
   "lifetimeSales": 1768,
   "unpaidCount": 0,
   "avgTicket": 294.67,
+  "pendingPriceCount": 0,
   "byStatus": { "received": 0, "washing": 0, "ready": 0, "claimed": 6 },
   "inShop": 0,
   "ready": 0,
@@ -281,6 +322,7 @@ Field meanings:
 - `inShop` = received + washing + ready.
 - `totalRevenue` = sum of paid orders; `outstandingBalance` = sum of unpaid orders.
 - `readyOver24h` = ready orders whose `ready_at` is older than 24 hours.
+- `pendingPriceCount` = pickup orders with `weight_kg IS NULL` (awaiting rider weigh-in); these orders are excluded from `lifetimeSales`, `totalRevenue`, `outstandingBalance`, `unpaidCount`, and `avgTicket`.
 - `week` always contains exactly seven entries ending today (Asia/Manila).
 
 ### `GET /api/orders/:id`
@@ -318,7 +360,11 @@ Request:
 { "error": "Cannot change status from received to ready" }
 ```
 
-Response: updated order with history. Claiming is **pay-before-release**: transitioning to `claimed` requires recorded payments covering the total (or a legacy `paid` flag from before payment recording) — otherwise `400 "Collect the full payment before claiming this order"`. A successful claim sets `claimed_at` only; `paid` derives from payments.
+Response: updated order with history. Claiming is **pay-before-release**: transitioning to `claimed` requires recorded payments covering the total (or a legacy `paid` flag from before payment recording) — otherwise `400 "Collect the full payment before claiming this order"`. A successful claim sets `claimed_at` only; `paid` derives from payments. Additional gates: `received → washing` is rejected while the order is price-pending (no weight yet), and manual `claimed` is rejected while an open (`scheduled`/`assigned`/`out_for_delivery`/`failed`) return delivery leg exists — complete the leg via `/api/deliveries/:id/deliver` instead, which claims the order automatically.
+
+### `POST /api/orders/:id/weigh`
+
+Body: `{ "weightKg": 4.5 }` (positive, ≤ 9999.99, rounded to 2 decimals). Only valid for `pickup` / `pickup_and_delivery` orders that have no recorded weight yet (second call → `400`). Recomputes base/add-on/rush from the **current DB catalog** using the add-on snapshots saved on the order, adds `deliveryFee`, sets `weighed_at`/`weighed_by`, publishes the update to staff/public SSE streams, and returns the full order with `history`, `addons`, `payments`, `paidAmount`, `deliveries`, `pricePending: false`, `weightKg`. The same logic runs implicitly when a pickup leg is delivered with `weightKg`.
 
 ### `PATCH /api/orders/:id/pay`
 
@@ -358,9 +404,11 @@ Format: `LS-YYYYMMDD-NNNN` (case-insensitive, normalized to uppercase).
 }
 ```
 
-Privacy: only the first word of the customer name is returned; phone, notes, and the order’s own `id` are omitted. `serviceType` is returned as a display label. Malformed format → `400`; unknown claim → `404` with `"No order found for that claim stub number"`.
+Privacy: only the first word of the customer name is returned; phone, notes, address, and the order’s own `id` are omitted. `serviceType` is returned as a display label. Malformed format → `400`; unknown claim → `404` with `"No order found for that claim stub number"`.
 
-**Live updates (SSE):** `GET /api/track/:claimNo/events` streams the same public fields as `order-status` events (initial snapshot, then status/payment changes; 25s heartbeat). The tracking page subscribes after a successful lookup until the order is claimed. Staff equivalent: `GET /api/orders/:id/events` (authenticated, full order payload) used by the order drawer. Both are in-memory/single-process fan-out (`backend/src/realtime/orderEvents.js`) — matching the existing in-memory session constraint.
+**Pickup & delivery fields** (whitelisted projection in `trackController.toPublicStatus`/`toPublicDelivery`, covered by `backend/tests/delivery.test.js`): `fulfillmentType`, `deliveryFee`, `pricePending`, and `deliveries[]` where each leg contains only `{ kind, status, scheduledDate, slotLabel, zoneName, zoneEta, fee, riderName, riderPhone, dispatchedAt, deliveredAt, events: [{ status, changedAt }] }`. Delivery address, zone id, rider ids/usernames, staff `changedBy`, failure reasons, and internal ids are **never** exposed.
+
+**Live updates (SSE):** `GET /api/track/:claimNo/events` streams the same public fields as `order-status` events (initial snapshot, then status/payment/**delivery** changes; 25s heartbeat). The tracking page subscribes after a successful lookup until the order is claimed and no delivery leg is open. Staff equivalent: `GET /api/orders/:id/events` (authenticated, full order payload) used by the order drawer. Both are in-memory/single-process fan-out (`backend/src/realtime/orderEvents.js`) — matching the existing in-memory session constraint.
 
 > Resolved: v2 history entries originally exposed staff `changedBy {id, username, fullName}` to anonymous callers; `trackController` now maps public history to `{status, changedAt}` only (live-verified). Keep it that way (FR-092).
 
@@ -405,8 +453,11 @@ Returns an array of v2 order objects with `status = 'ready'`, each with `daysWai
 {
   "date": "2026-12-11",
   "orderCount": 2,
+  "pricedOrders": 2,
+  "pendingCount": 0,
   "totalKg": 10.2,
   "totalSales": 690,
+  "deliveryFees": 0,
   "collected": 690,
   "receivable": 0,
   "averageOrder": 345,
@@ -429,10 +480,13 @@ Both dates are required, inclusive, and the range cannot exceed 366 days. `compa
   "generatedAt": "2026-12-11T04:20:40.447Z",
   "summary": {
     "orders": 6,
+    "pricedOrders": 6,
+    "pendingCount": 0,
     "kg": 35.7,
     "sales": 1768,
     "collected": 1768,
     "receivable": 0,
+    "deliveryFees": 0,
     "avgTicket": 294.67
   },
   "previous": {
@@ -450,12 +504,14 @@ Both dates are required, inclusive, and the range cannot exceed 366 days. `compa
     "wash_dry_fold": { "count": 2, "kg": 10.7, "sales": 810 }
   },
   "byDay": [
-    { "date": "2026-12-04", "orders": 1, "kg": 6.5, "sales": 405, "collected": 405 }
+    { "date": "2026-12-04", "orders": 1, "kg": 6.5, "sales": 405, "collected": 405, "deliveryFees": 0 }
   ]
 }
 ```
 
 `byDay` includes every date in the range, including days with no orders. Dates are matched with `DATE(created_at)`; the database and Node process are expected to run in Asia/Manila (or a compatible local timezone).
+
+**Pending pickup orders:** orders without a recorded weight (`weightKg: null`, price pending) are counted in `orders`/`orderCount` (and `byDay[].orders`) but excluded from `kg`, `sales`, `collected`, `receivable`, `deliveryFees`, `avgTicket`/`averageOrder`, and `byService`; they are reported separately as `pendingCount` (and `pricedOrders` shows how many were priced).
 
 ## 6.9 Management modules
 
@@ -464,13 +520,33 @@ All require a session. **Employees and settings are OWNER-only (`403` for EMPLOY
 | Method | Path | Purpose | Access |
 |---|---|---|---|
 | GET/POST/PATCH | `/api/customers`, `/api/customers/:id`, `/api/customers/search/phone/:phone` | List/search (+`q`, page, limit), create, update, find-by-phone (intake duplicate check) | Authenticated |
-| GET/POST/PATCH | `/api/employees`, `/api/employees/:id`, `/api/employees/:id/password` | List/search, create (username/password/names/roleId/active), update (password excluded), change password | **OWNER** |
+| GET/POST/PATCH | `/api/employees`, `/api/employees/:id`, `/api/employees/:id/password` | List/search, create (username/password/names/**phone**/roleId/active), update (password excluded), change password | **OWNER** |
 | GET/POST | `/api/employees/roles/list`, `/api/employees/permissions/list`, `/api/employees/roles/:roleId/permissions` | Role/permission matrix read + replace-role-permissions | **OWNER** |
 | GET/POST/PATCH | `/api/services/list`, `/api/services`, `/api/services/:id`, `/api/services/:id/deactivate` | Service CRUD (`?activeOnly=false` for management lists) | Authenticated |
 | GET/POST/PATCH | `/api/services/addons/list`, `/api/services/addons`, `/api/services/addons/:id`, `…/deactivate` | Add-on CRUD (mounted under `/services` — frontend `addonsApi` targets these paths) | Authenticated |
-| GET/PATCH | `/api/settings`, `/api/settings/hours/:day`, `/api/settings/open/:day` | Business settings singleton; PATCH accepts flat fields or nested `{hours:{monday,…}}` (flattened server-side) | **OWNER** |
+| GET/PATCH | `/api/settings`, `/api/settings/hours/:day`, `/api/settings/open/:day` | Business settings singleton; PATCH accepts flat fields or nested `{hours:{monday,…}}` (flattened server-side), plus `deliveryEnabled`, `deliveryMunicipality`, `deliverySlots` (array), `deliveryInstructions` | **OWNER** |
+| GET/POST/PATCH/DELETE | `/api/settings/delivery-zones`, `/api/settings/delivery-zones/:id` | List/create/update/hide/delete delivery zones (`{name, fee, etaText, active, sortOrder}`); delete is safe for past deliveries (zone name/fee snapshotted, `zone_id` set NULL) | **OWNER** |
 
 Note the routing subtlety: public `GET /api/services` (catalog) is registered before the protected management router, so the public catalog shape in §6.5 remains the response for that exact route; management reads use `/api/services/list`.
+
+## 6.9b Deliveries
+
+All routes require a session (any staff role). Rules live in `backend/src/services/deliveryService.js`; pure transitions/fee math in `backend/src/utils/delivery.js`.
+
+| Method | Path | Purpose |
+|---|---|---|
+| GET | `/api/deliveries` | Queue with filters (`status` incl. `all`/`active`, `kind` `pickup`/`return`, `date`, `q`, pagination). Returns `{ deliveries, counts: { all, active, scheduled, assigned, out_for_delivery, delivered, failed, cancelled } }`. Each row includes rider `{id, username, fullName, phone, active}`, order summary `{id, claimNo, status, fulfillmentType, serviceCode, serviceName, total, paid, weightKg, pricePending, customerName, customerPhone}`, zone snapshot, fee, schedule, timestamps, and events. |
+| GET | `/api/deliveries/config` | Effective delivery config: `deliveryEnabled`, `deliveryMunicipality`, `deliverySlots`, `deliveryInstructions`, active `zones[{id,name,fee,etaText}]`. |
+| GET | `/api/deliveries/riders` | Active staff accounts formatted for assignment. |
+| GET | `/api/deliveries/:id` | One leg with rider, order summary, and events. |
+| PATCH | `/api/deliveries/:id/assign` | Body `{ riderId }`. Rider must be an active account. Allowed from `scheduled` or retry from `failed`; records an `assigned` event. |
+| PATCH | `/api/deliveries/:id/unassign` | Only from `assigned`; returns leg to `scheduled` with rider cleared and an event. |
+| PATCH | `/api/deliveries/:id/dispatch` | Only from `assigned`; sets `out_for_delivery` + `dispatched_at`. |
+| PATCH | `/api/deliveries/:id/deliver` | Only from `out_for_delivery`. **Pickup leg:** if order is price-pending, body must include `weightKg` (validated/weighed first, weight becomes order weight/price). **Return leg:** order must be `ready` or `claimed`; if the order is not fully paid, body must include `payment: { method, reference?, tenderedAmount?, notes? }` to settle the remaining balance atomically (cash change computed; non-cash needs reference); delivery then moves a `ready` order to `claimed`. Response `{ delivery, order }` (order includes `deliveries`, `history`, `payments`, `paidAmount`). |
+| PATCH | `/api/deliveries/:id/fail` | Only from `out_for_delivery`; body `{ reason }` required (≤ 255 chars); sets `failed_at`/`failure_reason`. |
+| PATCH | `/api/deliveries/:id/cancel` | From `scheduled` or `assigned` (or `failed`); optional `{ reason }`. |
+
+Transitions are strictly validated (`400` otherwise): `scheduled → assigned|cancelled`; `assigned → out_for_delivery|scheduled|cancelled`; `out_for_delivery → delivered|failed`; `failed → assigned|cancelled`; `delivered`/`cancelled` are terminal. Every leg change republishes the detailed order to staff and (via projection) public SSE streams.
 
 ## 6.10 Planned endpoints (PLANNED)
 

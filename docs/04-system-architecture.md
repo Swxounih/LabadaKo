@@ -4,37 +4,44 @@
 
 LabadaKo is a decoupled single-page application (SPA) and REST API backed by MySQL. In development, Vite serves the SPA on port 5173 and proxies `/api` to Express on port 3000. In production, Express can serve the built SPA from `frontend/dist` and expose the same API.
 
-**Implemented:** the React SPA, the Express layered API, MySQL access (13-table v2 schema), reporting, public tracking, and session authentication with frontend route guards.
-**Planned:** full authorization enforcement (reports decision), payment receipts/refunds, reports-by-payment-date, and any deployment automation. DB-driven pricing, routed payments, and OWNER-route enforcement were completed in the fix waves. See [MVP-CHECKLIST.md](MVP-CHECKLIST.md) for the audited state.
+**Implemented:** the React SPA, the Express layered API, MySQL access (17-table v2 schema), SSE live order updates, Xendit QR payments, the PSGC address proxy, reporting, public tracking, and session authentication with frontend route guards.
+**Planned:** full authorization enforcement (reports decision), payment receipts/refunds, reports-by-payment-date, multi-instance session/SSE storage, and deployment automation. DB-driven pricing, routed payments, OWNER-route enforcement, and pickup & delivery were completed in earlier waves. See [MVP-CHECKLIST.md](MVP-CHECKLIST.md) for the audited state and [13-data-pipeline.md](13-data-pipeline.md) for data flows.
 
 ```mermaid
 flowchart LR
-  subgraph Browser["Customer / Staff Browser"]
-    UI["React 19 SPA"]
+  subgraph Browser["Browser"]
+    STAFFUI["Staff SPA<br/>Dashboard · Orders · Deliveries<br/>Reports · Customers · Employees<br/>Services · Settings · Profile"]
+    PUBLICUI["Public pages<br/>Landing · Tracking<br/>Login · Payment result"]
   end
 
   subgraph Dev["Development"]
-    Vite["Vite dev server :5173<br/>/api proxy"]
+    VITE["Vite dev server :5173<br/>/api proxy"]
   end
 
   subgraph API["Express 5 API :3000"]
-    R["Routes"]
-    C["Controllers"]
-    S["Services"]
-    M["Models"]
-    V["Validation + Error middleware"]
+    ROUTES["Routes<br/>public · protected · OWNER-only · webhook"]
+    GUARDS["Session auth · OWNER role guard<br/>rate limits · validation · error handler"]
+    CTRL["Controllers"]
+    SVC["Services + pure rules"]
+    MODELS["Models / transactions"]
+    SSEHUB["SSE hub<br/>in-memory EventEmitter"]
   end
 
-  DB[("MySQL 8<br/>schema_v2: 13 tables")]
+  DB[("MySQL 8<br/>schema_v2 · 17 tables")]
+  XENDIT["Xendit Payments API"]
+  PSGC["PSGC address directory"]
 
-  UI -->|"HTTP JSON"| Vite
-  Vite -->|"/api/*"| R
-  R --> V
-  V --> C
-  C --> S
-  S --> M
-  M -->|"mysql2 pool"| DB
-  UI -->|"Production: same origin"| R
+  STAFFUI -->|"HTTP JSON + session cookie"| VITE
+  PUBLICUI -->|"HTTP JSON"| VITE
+  VITE -->|"/api/*"| ROUTES
+  STAFFUI -.->|"production: same origin"| ROUTES
+  ROUTES --> GUARDS --> CTRL --> SVC --> MODELS -->|"mysql2 pool"| DB
+  SVC -->|"create / cancel / query payment requests"| XENDIT
+  XENDIT -->|"webhook (token-verified) / status"| ROUTES
+  SVC <-->|"address lookup (TTL cache)"| PSGC
+  SVC -->|"publishOrder"| SSEHUB
+  SSEHUB -.->|"staff order payload"| STAFFUI
+  SSEHUB -.->|"public-safe projection"| PUBLICUI
 ```
 
 ## 4.2 Frontend responsibilities
@@ -42,7 +49,7 @@ flowchart LR
 | Responsibility | Implementation                                                               |
 | -------------- | ---------------------------------------------------------------------------- |
 | Routing        | `react-router-dom` in `frontend/src/App.jsx`                             |
-| Pages          | Landing, Tracking, Login (public); Dashboard, Orders, Reports (staff)        |
+| Pages          | Landing, Tracking, Login, Payment Result (public); Dashboard, Orders, Deliveries, Reports, Customers, Employees, Services, Settings, Profile (staff) |
 | Layout         | `AppShell` with collapsible sidebar/topbar; `PublicLayout` for customers |
 | Data fetching  | `useApi`, `useMutation`, and the typed API client in `services/api.js` |
 | Presentation   | Tailwind CSS 4 theme tokens plus a reusable UI kit                           |
@@ -76,6 +83,8 @@ This separation lets pricing and status rules be tested without HTTP or a databa
 - Errors are normalized to `{ "error": "message" }` with an HTTP status.
 - The API uses `GET` for reads, `POST` for creation/quotes, and `PATCH` for status/payment updates.
 - Staff requests carry the `labadako.sid` session cookie (`credentials: 'include'`); there are no authorization headers or tokens.
+- Live order updates use Server-Sent Events (`GET /api/orders/:id/events` for staff, `GET /api/track/:claimNo/events` for the public projection) through an in-memory EventEmitter hub; one process only.
+- `POST /api/webhooks/xendit` is public but verified by the `x-callback-token` header, not by a session.
 
 ## 4.5 Database communication
 
@@ -88,7 +97,7 @@ This separation lets pricing and status rules be tested without HTTP or a databa
 
 ## 4.6 Authentication flow
 
-**Current state:** authentication is implemented — bcrypt-verified login issuing an `express-session` cookie, `requireAuth` on the orders/reports routers, and frontend `RequireAuth` guards. See [07-authentication-authorization.md](07-authentication-authorization.md) for the implemented flow and the remaining gaps (no idle expiry, no login rate-limiting, in-memory sessions).
+**Current state:** authentication is implemented — bcrypt-verified login issuing an `express-session` cookie, `requireAuth` on the staff routers, login rate limiting, and frontend `RequireAuth` guards. See [07-authentication-authorization.md](07-authentication-authorization.md) for the implemented flow and the remaining gaps (no idle expiry, in-memory sessions).
 
 **Implemented flow:**
 
@@ -134,49 +143,26 @@ LabadaKo/
 ├── backend/
 │   ├── scripts/
 │   │   ├── init-db.js        (executes database/schema_v2.sql)
+│   │   ├── seed-db.js
 │   │   ├── migrate-v2.js     (v1 → v2 data backfill for existing DBs)
-│   │   └── seed-db.js
+│   │   ├── migrate-delivery.js
+│   │   ├── migrate-payment-tendered.js
+│   │   └── migrate-xendit-payments.js
 │   ├── src/
-│   │   ├── config/database.js
-│   │   ├── controllers/
-│   │   │   ├── authController.js
-│   │   │   ├── catalogController.js
-│   │   │   ├── orderController.js
-│   │   │   ├── reportController.js
-│   │   │   └── trackController.js
-│   │   ├── middleware/
-│   │   │   ├── auth.js       (requireAuth applied; requireRole applied to employees/settings; requirePermission unused)
-│   │   │   ├── errorHandler.js
-│   │   │   └── validate.js
-│   │   ├── models/
-│   │   │   ├── AuditLog.js   (model only; nothing writes audit logs yet)
-│   │   │   ├── Customer.js   (backed by /api/customers + Customers page + intake linking)
-│   │   │   ├── Order.js
-│   │   │   ├── Payment.js    (used via Order.recordPayment / payments endpoints)
-│   │   │   ├── Service.js
-│   │   │   ├── Settings.js   (backed by /api/settings + Settings page)
-│   │   │   ├── StatusHistory.js  (v1 orphan — superseded by Order.getOrderStatusHistory)
-│   │   │   └── User.js
-│   │   ├── routes/
-│   │   │   ├── index.js        (protectedRouter: requireAuth → orders, reports)
-│   │   │   ├── authRoutes.js
-│   │   │   ├── catalogRoutes.js
-│   │   │   ├── orderRoutes.js  (incl. POST/GET /:id/payments)
-│   │   │   ├── reportRoutes.js
-│   │   │   └── trackRoutes.js
-│   │   ├── services/
-│   │   │   ├── orderService.js
-│   │   │   ├── pricingService.js
-│   │   │   └── reportService.js
-│   │   ├── utils/
-│   │   │   ├── dates.js
-│   │   │   ├── pricing.js
-│   │   │   └── status.js
+│   │   ├── config/database.js    (pool, query helpers, boot-time ensure*Schema checks)
+│   │   ├── controllers/          (auth, catalog, customer, delivery, employee, geo, order, report, service, settings, track, xenditPayment)
+│   │   ├── middleware/           (auth, errorHandler, rateLimit, validate)
+│   │   ├── models/               (AuditLog*, Customer, Delivery, DeliveryZone, Order, Payment, PaymentAttempt, Service, Settings, StatusHistory*, User)
+│   │   ├── realtime/orderEvents.js  (SSE pub/sub hub)
+│   │   ├── routes/               (index + auth, catalog, customer, delivery, employee, geo, order, report, service, settings, track, webhook)
+│   │   ├── services/             (address, delivery, orderDetails, order, pricing, psgc, report, xenditClient, xenditPayment)
+│   │   ├── utils/                (address, dates, delivery, pricing, status)
 │   │   └── server.js
+│   ├── tests/                    (pricing, orderFilters, delivery, geo, xendit)
 │   ├── .env.example
 │   └── package.json
 ├── database/
-│   ├── schema_v2.sql     (13 tables; executed by db:init)
+│   ├── schema_v2.sql     (17 tables; executed by db:init)
 │   ├── seeds_v2.sql
 │   ├── schema.sql        (v1, reference only)
 │   └── seeds.sql         (v1, reference only)
@@ -186,20 +172,23 @@ LabadaKo/
 │   ├── src/
 │   │   ├── components/
 │   │   │   ├── layout/ (AppShell, Sidebar, Topbar, PublicLayout)
-│   │   │   ├── orders/ (ClaimStub, OrderDetailDrawer, OrderFilters, OrderIntakeDrawer, OrderTile)
-│   │   │   └── ui/ (Button, Card, Badge, Table, Drawer, etc.)
-│   │   ├── hooks/ (useApi, useMutation, useDebounce, useLocalStorage, useAuth)
-│   │   ├── pages/ (Landing, Tracking, Login, Dashboard, Orders, Reports)
+│   │   │   ├── orders/ (ClaimStub, DeliveryLegPanel, OrderDetailDrawer, OrderFilters, OrderIntakeDrawer, OrderTile, PaymentQrModal, ScanClaimModal)
+│   │   │   └── ui/ (AddressPicker, Button, Card, Badge, Table, Drawer, etc.)
+│   │   ├── hooks/ (useApi, useAuth, useGeo, useDebounce, useLocalStorage, useMutation)
+│   │   ├── pages/ (Landing, Tracking, Login, PaymentResult, Dashboard, Orders, Deliveries, Reports, Customers, Employees, Services, Settings, Profile)
 │   │   ├── services/api.js
-│   │   ├── utils/ (dates, helpers, status)
+│   │   ├── utils/ (address, dates, delivery, helpers, status)
 │   │   ├── App.jsx
 │   │   ├── index.css
 │   │   └── main.jsx
 │   ├── index.html
 │   └── vite.config.js
 ├── docs/
+├── Dockerfile, docker-compose.yml, railway.json
 └── package.json
 ```
+
+\* `AuditLog` and `StatusHistory` models exist but are not wired into any write path; attribution rides on `changed_by` columns and history rows.
 
 ## 4.9 Request lifecycle (implemented)
 
@@ -230,7 +219,7 @@ Errors funnel through the global handler, which maps known operational errors to
 
 ## 4.10 Non-goals for the current architecture
 
-- No GraphQL, WebSocket, or message queue.
+- No GraphQL, WebSocket, or message queue (SSE live updates use an in-memory EventEmitter hub; single process).
 - No ORM or migration framework.
 - No server-side rendering; the public landing page is client-rendered.
 - No microservices. A single Express process plus MySQL is sufficient for one shop.

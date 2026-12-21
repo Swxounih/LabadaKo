@@ -19,6 +19,7 @@ function EmployeeDrawer({ employee, open, onClose, onSaved }) {
         givenName: employee.givenName || '',
         middleName: employee.middleName || '',
         surname: employee.surname || '',
+        phone: employee.phone || '',
         roleId: String(employee.roleId || 2),
         active: employee.active !== false,
         password: '',
@@ -30,6 +31,7 @@ function EmployeeDrawer({ employee, open, onClose, onSaved }) {
       givenName: '',
       middleName: '',
       surname: '',
+      phone: '',
       roleId: '2',
       active: true,
       password: '',
@@ -60,9 +62,10 @@ function EmployeeDrawer({ employee, open, onClose, onSaved }) {
     setErrors(nextErrors);
     if (Object.keys(nextErrors).length) return;
 
+    const phone = form.phone.trim() || null;
     const payload = isEditing
-      ? { givenName: form.givenName, middleName: form.middleName, surname: form.surname, roleId: Number(form.roleId), active: form.active }
-      : { username: form.username, password: form.password, givenName: form.givenName, middleName: form.middleName, surname: form.surname, roleId: Number(form.roleId), active: form.active };
+      ? { givenName: form.givenName, middleName: form.middleName, surname: form.surname, phone, roleId: Number(form.roleId), active: form.active }
+      : { username: form.username, password: form.password, givenName: form.givenName, middleName: form.middleName, surname: form.surname, phone, roleId: Number(form.roleId), active: form.active };
 
     setBusy(true);
     setError(null);
@@ -131,6 +134,16 @@ function EmployeeDrawer({ employee, open, onClose, onSaved }) {
             onChange={(e) => setForm((p) => ({ ...p, surname: e.target.value }))}
             error={errors.surname}
             required
+          />
+          <Input
+            label="Phone (optional)"
+            name="phone"
+            type="tel"
+            value={form.phone}
+            onChange={(e) => setForm((p) => ({ ...p, phone: e.target.value }))}
+            placeholder="+63 9XX XXX XXXX"
+            helperText="Shown to customers when this staff member is their rider."
+            className="sm:col-span-2"
           />
         </div>
         <div className="grid gap-4 sm:grid-cols-2">
@@ -413,7 +426,10 @@ export function Employees() {
             { key: 'fullName', header: 'Employee', render: (_, row) => (
               <div>
                 <div className="font-medium text-ink">{row.fullName}</div>
-                <div className="text-[12.5px] text-muted">@{row.username}</div>
+                <div className="text-[12.5px] text-muted">
+                  @{row.username}
+                  {row.phone ? ` · ${row.phone}` : ''}
+                </div>
               </div>
             )},
             { key: 'roleName', header: 'Role', className: 'hidden sm:table-cell', render: (_, row) => (

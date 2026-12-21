@@ -4,6 +4,11 @@
  */
 const Settings = require('../models/Settings');
 const { badRequest } = require('../middleware/errorHandler');
+const {
+  buildAddressFromComponents,
+  resolveDeliveryMunicipality,
+} = require('../services/addressService');
+const { ADDRESS_MAX_LENGTH } = require('../utils/address');
 
 module.exports = {
   /**
@@ -26,7 +31,52 @@ module.exports = {
    */
   async update(req, res, next) {
     try {
-      const updates = req.body;
+      const updates = { ...(req.body || {}) };
+
+      // Structured PH address: validate against PSGC and compose the readable
+      // `address` line server-side. `null` clears components (legacy free text).
+      if (Object.prototype.hasOwnProperty.call(updates, 'addressComponents')) {
+        if (updates.addressComponents === null) {
+          updates.addressComponents = null;
+        } else {
+          const built = await buildAddressFromComponents(updates.addressComponents);
+          if (built) {
+            updates.address = built.address;
+            updates.addressComponents = built.addressComponents;
+          } else {
+            updates.addressComponents = null;
+          }
+        }
+      }
+
+      if (updates.address !== undefined && updates.address !== null) {
+        updates.address = String(updates.address);
+        if (updates.address.length > ADDRESS_MAX_LENGTH) {
+          throw badRequest('Address is too long.');
+        }
+      }
+
+      if (updates.deliveryMunicipalityCode !== undefined) {
+        if (updates.deliveryMunicipalityCode) {
+          const existing = await Settings.getSettings();
+          const shopComponents = updates.addressComponents !== undefined
+            ? updates.addressComponents
+            : existing?.addressComponents || null;
+          const resolved = await resolveDeliveryMunicipality(
+            updates.deliveryMunicipalityCode,
+            shopComponents
+          );
+          updates.deliveryMunicipalityCode = resolved.code;
+          if (resolved.name) updates.deliveryMunicipality = resolved.name;
+        } else {
+          updates.deliveryMunicipalityCode = null;
+        }
+      }
+
+      if (updates.deliveryMunicipality !== undefined) {
+        updates.deliveryMunicipality = String(updates.deliveryMunicipality || '').trim().slice(0, 100);
+      }
+
       const settings = await Settings.updateSettings(updates);
       res.json(settings);
     } catch (err) {

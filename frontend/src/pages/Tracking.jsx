@@ -1,25 +1,57 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { useSearchParams } from 'react-router-dom';
-import { Check, CircleAlert, Clock, CreditCard, Package, Search, Weight } from 'lucide-react';
+import {
+  Check,
+  CircleAlert,
+  Clock,
+  CreditCard,
+  MapPin,
+  Package,
+  Phone,
+  Search,
+  Truck,
+  User,
+  Weight,
+} from 'lucide-react';
 import { trackApi } from '../services/api';
 import { useApi } from '../hooks';
-import { Button, Card, EmptyState, StatusBadge } from '../components/ui';
+import { Badge, Button, Card, EmptyState, StatusBadge } from '../components/ui';
 import {
   STATUS,
   STATUS_ORDER,
   cn,
   formatDate,
+  formatDateOnly,
   formatPeso,
   formatRelativeTime,
   formatWeight,
+  getDeliveryKindLabel,
+  getDeliveryStatusMeta,
+  getFulfillmentLabel,
+  includesReturn,
 } from '../utils';
 
 const MESSAGES = {
   received: 'We have your laundry. It is in the intake basket, waiting for a machine.',
   washing: 'Your laundry is in the wash right now.',
-  ready: 'Your laundry is clean, folded, and ready to pick up. See you soon!',
-  claimed: 'This order has been picked up. Thank you for trusting us with your laundry.',
+  ready: 'Your laundry is clean, folded, and ready. See you soon!',
+  claimed: 'This order is complete. Thank you for trusting us with your laundry.',
 };
+
+function deliveryHeadline(deliveries) {
+  const active = (deliveries || []).find((leg) =>
+    ['assigned', 'out_for_delivery'].includes(leg.status)
+  );
+  if (!active) return null;
+  if (active.status === 'out_for_delivery') {
+    return active.kind === 'pickup'
+      ? 'A rider is on the way to collect your laundry.'
+      : 'Your clean laundry is on the way back to you.';
+  }
+  return active.kind === 'pickup'
+    ? 'A rider has been assigned to pick up your laundry.'
+    : 'A rider has been assigned to deliver your laundry back.';
+}
 
 /**
  * Tracking — the customer side of the claim stub.
@@ -86,6 +118,12 @@ export function Tracking() {
     order && liveStatus && liveStatus.claimNo === order.claimNo ? { ...order, ...liveStatus } : order;
   const stepIndex = displayOrder ? STATUS_ORDER.indexOf(displayOrder.status) : -1;
   const historyByStatus = new Map((displayOrder?.history || []).map((entry) => [entry.status, entry]));
+  const deliveries = displayOrder?.deliveries || [];
+  const fulfillmentType = displayOrder?.fulfillmentType || 'dropoff';
+  const pricePending = displayOrder?.pricePending === true || displayOrder?.weightKg === null;
+  const payOnDelivery = includesReturn(fulfillmentType);
+  const riderHeadline = deliveryHeadline(deliveries);
+  const hasOpenDelivery = deliveries.some((leg) => !['delivered', 'cancelled'].includes(leg.status));
 
   return (
       <div className="mx-auto max-w-2xl">
@@ -186,8 +224,22 @@ export function Tracking() {
                   </div>
                   <StatusBadge status={displayOrder.status} className="px-3 py-1.5 text-[12.5px]" />
                 </div>
+                {fulfillmentType !== 'dropoff' && (
+                  <div className="mt-2 flex flex-wrap items-center gap-2">
+                    <Badge variant="brand">
+                      <Truck className="h-3 w-3" aria-hidden="true" />
+                      {getFulfillmentLabel(fulfillmentType)}
+                    </Badge>
+                  </div>
+                )}
                 <p className="mt-3 text-[13.5px] leading-relaxed text-ink-2">{MESSAGES[displayOrder.status]}</p>
-                {liveStatus && displayOrder.status !== 'claimed' && (
+                {riderHeadline && (
+                  <p className="mt-1.5 flex items-start gap-1.5 text-[13px] font-medium text-brand">
+                    <Truck className="mt-0.5 h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+                    {riderHeadline}
+                  </p>
+                )}
+                {liveStatus && (displayOrder.status !== 'claimed' || hasOpenDelivery) && (
                   <p className="mt-2 flex items-center gap-1.5 text-[11.5px] font-medium text-ready" role="status">
                     <span className="h-1.5 w-1.5 animate-pulse rounded-full bg-ready" aria-hidden="true" />
                     Live — this page updates itself as your order moves.
@@ -259,7 +311,13 @@ export function Tracking() {
                     </span>
                     <div>
                       <dt className="text-[11.5px] text-muted">Weight</dt>
-                      <dd className="text-[13.5px] font-medium text-ink">{formatWeight(displayOrder.weightKg)}</dd>
+                      <dd className="text-[13.5px] font-medium text-ink">
+                        {pricePending ? (
+                          <span className="text-warning">Recorded at pickup</span>
+                        ) : (
+                          formatWeight(displayOrder.weightKg)
+                        )}
+                      </dd>
                     </div>
                   </div>
                   <div className="flex items-center gap-3">
@@ -268,12 +326,29 @@ export function Tracking() {
                     </span>
                     <div>
                       <dt className="text-[11.5px] text-muted">Amount</dt>
-                      <dd className="flex items-center gap-2 text-[13.5px] font-medium text-ink">
-                        {formatPeso(displayOrder.total)}
-                        <span className={cn('text-[11.5px]', displayOrder.paid ? 'text-ready' : 'text-ticket')}>
-                          {displayOrder.paid ? 'Paid' : 'Pay on pickup'}
-                        </span>
+                      <dd className="flex flex-wrap items-center gap-2 text-[13.5px] font-medium text-ink">
+                        {pricePending ? (
+                          <span className="text-warning">Pending weigh-in</span>
+                        ) : (
+                          <>
+                            {formatPeso(displayOrder.total)}
+                            <span className={cn('text-[11.5px]', displayOrder.paid ? 'text-ready' : 'text-ticket')}>
+                              {displayOrder.paid
+                                ? 'Paid'
+                                : payOnDelivery
+                                  ? 'Pay on delivery'
+                                  : 'Pay on pickup'}
+                            </span>
+                          </>
+                        )}
                       </dd>
+                      {(Number(displayOrder.deliveryFee) > 0 || pricePending) && (
+                        <p className="text-[11px] text-muted">
+                          {Number(displayOrder.deliveryFee) > 0
+                            ? `Includes ${formatPeso(displayOrder.deliveryFee)} delivery`
+                            : 'Final price confirmed when the rider records the weight'}
+                        </p>
+                      )}
                     </div>
                   </div>
                   <div className="flex items-center gap-3">
@@ -288,6 +363,74 @@ export function Tracking() {
                     </div>
                   </div>
                 </dl>
+
+                {deliveries.length > 0 && (
+                  <div className="mt-6 border-t border-dashed border-line pt-5">
+                    <p className="text-[11.5px] font-semibold uppercase tracking-[0.14em] text-muted">
+                      Pickup &amp; delivery
+                    </p>
+                    <ul className="mt-3 grid gap-3">
+                      {deliveries.map((leg, index) => {
+                        const statusMeta = getDeliveryStatusMeta(leg.status);
+                        const isOpen = !['delivered', 'cancelled'].includes(leg.status);
+                        return (
+                          <li
+                            key={`${leg.kind}-${leg.scheduledDate}-${index}`}
+                            className="rounded-panel border border-line bg-cloth-2/40 px-4 py-3"
+                          >
+                            <div className="flex flex-wrap items-start justify-between gap-2">
+                              <div className="min-w-0">
+                                <p className="flex items-center gap-1.5 text-[13.5px] font-semibold text-ink">
+                                  {leg.kind === 'pickup' ? (
+                                    <Truck className="h-3.5 w-3.5 text-brand" aria-hidden="true" />
+                                  ) : (
+                                    <MapPin className="h-3.5 w-3.5 text-brand" aria-hidden="true" />
+                                  )}
+                                  {getDeliveryKindLabel(leg.kind)}
+                                </p>
+                                <p className="mt-1 text-[12.5px] text-ink-2">
+                                  {formatDateOnly(leg.scheduledDate)} · {leg.slotLabel}
+                                </p>
+                                <p className="mt-0.5 text-[12px] text-muted">
+                                  {leg.zoneName ? `${leg.zoneName} · ` : ''}
+                                  {leg.zoneEta ? `Est. ${leg.zoneEta} · ` : ''}
+                                  {formatPeso(leg.fee)}
+                                </p>
+                              </div>
+                              <Badge variant={statusMeta.variant}>{statusMeta.label}</Badge>
+                            </div>
+                            {(leg.riderName || leg.riderPhone) && isOpen && (
+                              <div className="mt-2 flex flex-wrap items-center gap-x-3 gap-y-1 border-t border-dashed border-line pt-2 text-[12px] text-ink-2">
+                                {leg.riderName && (
+                                  <span className="inline-flex items-center gap-1.5">
+                                    <User className="h-3 w-3 text-muted" aria-hidden="true" />
+                                    Rider: <span className="font-medium text-ink">{leg.riderName}</span>
+                                  </span>
+                                )}
+                                {leg.riderPhone && (
+                                  <a
+                                    href={`tel:${leg.riderPhone}`}
+                                    className="inline-flex items-center gap-1.5 text-brand hover:underline"
+                                  >
+                                    <Phone className="h-3 w-3" aria-hidden="true" />
+                                    {leg.riderPhone}
+                                  </a>
+                                )}
+                              </div>
+                            )}
+                            {leg.status === 'out_for_delivery' && (
+                              <p className="mt-2 text-[12px] font-medium text-brand" role="status">
+                                {leg.kind === 'pickup'
+                                  ? 'Rider is on the way to pick up your laundry.'
+                                  : 'Rider is on the way with your laundry.'}
+                              </p>
+                            )}
+                          </li>
+                        );
+                      })}
+                    </ul>
+                  </div>
+                )}
 
                 <Button variant="outline" fullWidth onClick={handleClear} className="mt-5">
                   Check another order

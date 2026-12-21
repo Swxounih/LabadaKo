@@ -2,7 +2,7 @@
 
 Requirements use stable identifiers so code, tests, and the checklist can reference them. **Status** reflects the repository today: IMPLEMENTED, PARTIALLY IMPLEMENTED, or PLANNED.
 
-**Last audited against the v2 migration + management modules + fix waves:** 2026-12-11. Statuses below reflect the normalized 13-table schema (`database/schema_v2.sql`), session auth with OWNER-route enforcement, DB-driven pricing, and routed payments. “Implemented” in schema/model layers alone (no route/UI) is recorded as PARTIALLY IMPLEMENTED.
+**Last audited against the v2 migration + management modules + fix waves:** 2026-12-11. Statuses below reflect the normalized v2 schema (`database/schema_v2.sql`, now 17 tables), session auth with OWNER-route enforcement, DB-driven pricing, and routed payments. “Implemented” in schema/model layers alone (no route/UI) is recorded as PARTIALLY IMPLEMENTED.
 
 ## 3.1 Authentication and sessions
 
@@ -101,7 +101,7 @@ Requirements use stable identifiers so code, tests, and the checklist can refere
 | ID | Requirement | Status |
 |---|---|---|
 | FR-080 | The system shall produce a sales report for a selected date range. | IMPLEMENTED |
-| FR-081 | The sales report shall include orders, kilos, sales, collected, receivable, and average ticket. | IMPLEMENTED |
+| FR-081 | The sales report shall include orders, kilos, sales, collected, receivable, delivery fees, pending weigh-in count, and average ticket. | IMPLEMENTED (unweighed pickup orders are excluded from sales totals and average ticket but counted as `pendingCount`) |
 | FR-082 | The system shall optionally compare a period with the immediately preceding equal-length period. | IMPLEMENTED |
 | FR-083 | The system shall break sales down by service and by day. | IMPLEMENTED |
 | FR-084 | The system shall list orders that are ready but not yet claimed, with days waiting. | IMPLEMENTED (endpoint + frontend table/CSV read nested v2 fields) |
@@ -112,8 +112,8 @@ Requirements use stable identifiers so code, tests, and the checklist can refere
 | ID | Requirement | Status |
 |---|---|---|
 | FR-090 | A customer shall be able to look up an order by claim number without logging in. | IMPLEMENTED |
-| FR-091 | The public response shall include claim number, first name, service, weight, total, payment status, current status, and timestamps. | IMPLEMENTED |
-| FR-092 | The public response shall not include phone number, full name, notes, or internal identifiers. | IMPLEMENTED (history stripped to `{status, changedAt}`; live-verified) |
+| FR-091 | The public response shall include claim number, first name, service, weight, total, payment status, current status, timestamps, fulfillment type, delivery fee, pending-price flag, and safe delivery progress fields. | IMPLEMENTED (leg kind/status/scheduledDate/slotLabel/zoneName/zoneEta/fee/riderName/riderPhone/timestamps/event statuses only) |
+| FR-092 | The public response shall not include phone number, full name, notes, address, or internal identifiers (customer phone, staff ids/usernames, delivery address, failure reasons are excluded). | IMPLEMENTED (history stripped to `{status, changedAt}`; delivery projection whitelisted and unit-tested) |
 | FR-093 | The system shall reject malformed claim numbers with a `400` response. | IMPLEMENTED |
 | FR-094 | The system shall return `404` for a valid-format claim number that does not exist. | IMPLEMENTED |
 | FR-095 | The tracking page shall show a four-step progress indicator with status messages. | IMPLEMENTED (blank-page layout bug fixed by removing the duplicate layout wrapper) |
@@ -125,9 +125,9 @@ Requirements use stable identifiers so code, tests, and the checklist can refere
 | ID | Requirement | Status |
 |---|---|---|
 | FR-100 | The public site shall describe the shop and its laundry services. | IMPLEMENTED |
-| FR-101 | The public site shall display per-kilo prices and add-on prices. | PARTIALLY IMPLEMENTED (hardcoded in `Landing.jsx` and now diverged from DB prices — e.g. wash-dry-fold ₱60 on the page vs ₱90 in `services`) |
+| FR-101 | The public site shall display per-kilo prices and add-on prices. | IMPLEMENTED (Landing loads `/api/services` catalog; starting price/minimum/rush computed from live data) |
 | FR-102 | The public site shall link to claim-number tracking. | IMPLEMENTED |
-| FR-103 | The public site shall display shop address, hours, and contact details. | PARTIALLY IMPLEMENTED (data maintainable in Settings and served by `GET /api/settings`; public site does not display it yet) |
+| FR-103 | The public site shall display shop address, hours, and contact details. | IMPLEMENTED (served by public `GET /api/public/info`; shown in hero/footer and delivery coverage section when enabled) |
 | FR-104 | The public site shall be usable on mobile, tablet, and desktop. | IMPLEMENTED |
 
 ## 3.11 System and operations
@@ -148,16 +148,31 @@ Requirements use stable identifiers so code, tests, and the checklist can refere
 | NFR-001 | Security | Passwords shall be hashed and never logged. | IMPLEMENTED (bcryptjs; hashes stripped from API responses) |
 | NFR-002 | Security | All staff APIs shall require authentication and authorization. | PARTIALLY IMPLEMENTED (authentication everywhere; authorization enforced on OWNER-only routes — reports decision pending) |
 | NFR-003 | Security | Inputs shall be validated and SQL shall use parameterized statements. | IMPLEMENTED (parameterized queries; validation is partial — see FR-111) |
-| NFR-004 | Security | Public tracking shall expose only safe fields and be rate-limited. | PARTIALLY IMPLEMENTED (field allow-list mostly; staff `changedBy` leaks via history; no rate limit) |
+| NFR-004 | Security | Public tracking shall expose only safe fields and be rate-limited. | IMPLEMENTED (strict allow-list incl. delivery projection; lookup rate-limited on `GET /api/track/:claimNo`; SSE stream itself is not rate-limited) |
 | NFR-005 | Usability | Core counter actions shall be reachable in one or two clicks. | IMPLEMENTED |
 | NFR-006 | Usability | The interface shall be keyboard-accessible and announce dynamic results. | PARTIALLY IMPLEMENTED (semantic controls, some `aria-live`; no audit) |
 | NFR-007 | Usability | The interface shall work from 390 px to desktop widths. | IMPLEMENTED (manually verified, v1-era — re-verify after layout fixes) |
 | NFR-008 | Performance | Order listing shall paginate and indexed searches shall return quickly for one shop. | IMPLEMENTED (v2 indexes on status, date, customer/service/user FKs, walk-in name/phone) |
 | NFR-009 | Reliability | Status changes shall be recorded atomically with their history. | PARTIALLY IMPLEMENTED (order creation is transactional; status advances still write order + history as separate statements) |
 | NFR-010 | Maintainability | Business rules shall live in services/utilities, not controllers. | IMPLEMENTED |
-| NFR-011 | Maintainability | Automated tests shall cover pricing, transitions, and API contracts. | PARTIALLY IMPLEMENTED (pricing/change unit tests added — 10 passing; Playwright auth e2e exists; transitions/API/component tests and CI still missing) |
+| NFR-011 | Maintainability | Automated tests shall cover pricing, transitions, and API contracts. | PARTIALLY IMPLEMENTED (unit tests for pricing, filters, Xendit, delivery rules + public tracking whitelist — 43 passing; Playwright auth e2e exists; delivery e2e/API/component tests and CI still missing) |
 | NFR-012 | Operability | Production deployment shall include backups and monitoring. | PLANNED |
 | NFR-013 | Compatibility | The system shall run on Node.js 20+ and MySQL 8+. | IMPLEMENTED |
 | NFR-014 | Localization | Dates and currency shall use Philippine English and Asia/Manila. | IMPLEMENTED (with a known claim-date timezone caveat) |
+
+## 3.13 Pickup & delivery
+
+| ID | Requirement | Status |
+|---|---|---|
+| FR-120 | Staff shall select a fulfillment type per order: drop-off, pickup, delivery, or pickup + delivery. | IMPLEMENTED (existing `received → washing → ready → claimed` workflow unchanged) |
+| FR-121 | Each delivery leg (pickup, return) shall record an address, one zone, a date, a preset time slot from settings, and a flat zone fee snapshotted per leg. | IMPLEMENTED (`prepareOrderLegs`; zones configurable by OWNER in Settings) |
+| FR-122 | Delivery coverage, municipality, time slots, and instructions shall be configurable in Settings. | IMPLEMENTED (`/api/settings` delivery fields; `/api/settings/delivery-zones/*` OWNER-gated CRUD) |
+| FR-123 | The public shop info endpoint shall expose active zones, slots, and delivery availability. | IMPLEMENTED (`GET /api/public/info`) |
+| FR-124 | Delivery legs shall follow their own lifecycle: `scheduled → assigned → out_for_delivery → delivered` (with `failed`/`cancelled` branches). | IMPLEMENTED (pure state machine in `utils/delivery.js`, staff endpoints under `/api/deliveries`) |
+| FR-125 | Riders shall be existing active staff accounts; the rider's name (and optional phone) shall be visible to customers on tracking. | IMPLEMENTED (`users.phone`; `GET /api/deliveries/riders`) |
+| FR-126 | Pickup orders shall be created without weight/price (claim number issued immediately); the actual weight is recorded by the rider at pickup and the price computed from the DB catalog. | IMPLEMENTED (`POST /api/orders/:id/weigh` or `weightKg` on pickup deliver; order stays price-pending until weighed) |
+| FR-127 | An order with unweighed pickup shall not advance `received → washing`, and upfront payment shall be rejected until weighed. | IMPLEMENTED (pending orders excluded from sales totals/average ticket, counted as pending) |
+| FR-128 | Return-leg delivery shall require full payment; COD collection may be recorded atomically with marking the leg delivered, which completes the order (`claimed`). | IMPLEMENTED (reuses pay-before-release; manual `claimed` blocked while an open return leg exists) |
+| FR-129 | Customers shall see delivery progress, ETA window, rider name, and pending-weight/pay-on-delivery states on tracking. | IMPLEMENTED (SSE pushes delivery changes via `publishOrder`) |
 
 Cross-reference: [04-system-architecture.md](04-system-architecture.md), [06-api-documentation.md](06-api-documentation.md), [MVP-CHECKLIST.md](MVP-CHECKLIST.md).

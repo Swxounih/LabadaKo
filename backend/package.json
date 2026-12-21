@@ -10,6 +10,7 @@
     "db:init": "node scripts/init-db.js",
     "db:seed": "node scripts/seed-db.js",
     "db:migrate:xendit": "node scripts/migrate-xendit-payments.js",
+    "db:migrate:delivery": "node scripts/migrate-delivery.js",
     "test": "node --test"
   },
   "keywords": [

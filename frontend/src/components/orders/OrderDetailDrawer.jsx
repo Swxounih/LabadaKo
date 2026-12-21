@@ -1,9 +1,10 @@
-import { useEffect, useState } from 'react';
+import { useCallback, useEffect, useState } from 'react';
 import { useAuth } from '../../hooks/useAuth';
-import { Check, CircleAlert, CreditCard, Phone, Printer, QrCode, Receipt, RotateCcw, User } from 'lucide-react';
-import { ordersApi } from '../../services/api';
-import { Button, Drawer, Input, Select, StatusBadge } from '../ui';
+import { Check, CircleAlert, CreditCard, Phone, Printer, QrCode, Receipt, RotateCcw, Truck, User } from 'lucide-react';
+import { deliveriesApi, ordersApi } from '../../services/api';
+import { Badge, Button, Drawer, Input, Select, StatusBadge } from '../ui';
 import { ClaimStub, StubPrintPortal } from './ClaimStub';
+import { DeliveryLegPanel } from './DeliveryLegPanel';
 import { PaymentQrModal } from './PaymentQrModal';
 import {
   STATUS,
@@ -14,6 +15,7 @@ import {
   formatTimeOfDay,
   formatWeight,
   getAddonLabel,
+  getFulfillmentLabel,
   getNextStatus,
   getServiceLabel,
 } from '../../utils';
@@ -32,10 +34,14 @@ export function OrderDetailDrawer({ order, open, onClose, onChanged }) {
   const [payMethod, setPayMethod] = useState('cash');
   const [payReference, setPayReference] = useState('');
   const [qrAttempt, setQrAttempt] = useState(null);
+  const [riders, setRiders] = useState([]);
 
   // Helper to normalize order fields from both v1 and v2 formats
   const normalizeOrder = (o) => {
     if (!o) return o;
+    const weightKg = o.weightKg === null || o.weightKg === undefined
+      ? (o.weight_kg === null || o.weight_kg === undefined ? null : Number(o.weight_kg))
+      : Number(o.weightKg);
     return {
       ...o,
       customerName: o.customer?.fullName || o.customerName || 'Unknown Customer',
@@ -43,18 +49,22 @@ export function OrderDetailDrawer({ order, open, onClose, onChanged }) {
       serviceType: o.service?.code || o.serviceType || 'unknown',
       serviceLabel: o.service?.name || (o.service?.code ? getServiceLabel(o.service.code) : getServiceLabel(o.serviceType || 'unknown')),
       addons: o.addons || (o.addonIds ? o.addonIds : []),
+      fulfillmentType: o.fulfillmentType || 'dropoff',
+      deliveries: o.deliveries || [],
       // Ensure price fields exist
       base: o.base ?? o.base_price ?? 0,
       addonTotal: o.addonTotal ?? o.addon_total ?? 0,
       rushFee: o.rushFee ?? o.rush_fee ?? 0,
+      deliveryFee: o.deliveryFee ?? o.delivery_fee ?? 0,
       total: o.total ?? 0,
       paid: o.paid ?? false,
+      pricePending: weightKg === null || o.pricePending === true,
       paidAmount:
         o.paidAmount ??
         (o.payments || []).reduce((sum, p) => sum + (Number(p.amount) || 0), 0),
       payments: o.payments || [],
       rush: o.rush ?? false,
-      weightKg: o.weightKg ?? 0,
+      weightKg,
       createdAt: o.createdAt ?? o.created_at,
       readyAt: o.readyAt ?? o.ready_at,
       claimedAt: o.claimedAt ?? o.claimed_at,
@@ -123,14 +133,36 @@ export function OrderDetailDrawer({ order, open, onClose, onChanged }) {
     window.print();
   };
 
+  // Eligible riders = active staff accounts (loaded while the drawer is open)
+  useEffect(() => {
+    if (!open) return;
+    let active = true;
+    deliveriesApi
+      .riders()
+      .then((data) => {
+        if (active) setRiders(data.riders || []);
+      })
+      .catch(() => {
+        // Rider assignment is optional; panel still shows its error if used.
+      });
+    return () => {
+      active = false;
+    };
+  }, [open]);
+
+  const refresh = useCallback(async () => {
+    if (!detail?.id) return;
+    const fresh = await ordersApi.get(detail.id);
+    setDetail(normalizeOrder(fresh));
+    onChanged?.();
+  }, [detail?.id, onChanged]);
+
   const runAction = async (action) => {
     setBusy(true);
     setError(null);
     try {
       await action();
-      const fresh = await ordersApi.get(detail.id);
-      setDetail(normalizeOrder(fresh));
-      onChanged?.();
+      await refresh();
     } catch (err) {
       setError(err.message);
     } finally {
@@ -145,10 +177,24 @@ export function OrderDetailDrawer({ order, open, onClose, onChanged }) {
       setError('You must be signed in to update this order.');
       return;
     }
-    // Pay-before-release: hand over needs the full payment collected first.
-    // Guide staff straight to the payment field instead of failing on the API.
+    const normalized = normalizeOrder(detail);
+    // Pickup requests have no price until the rider records the actual weight
+    if (next === 'washing' && normalized.pricePending) {
+      setError('Record the actual weight at pickup before starting the wash.');
+      return;
+    }
+    // Return deliveries are completed from the delivery panel, not the order
+    // status button (the return leg drives delivered → claimed).
     if (next === 'claimed') {
-      const normalized = normalizeOrder(detail);
+      const openReturn = (normalized.deliveries || []).find(
+        (d) => d.kind === 'return' && !['delivered', 'cancelled'].includes(d.status)
+      );
+      if (openReturn) {
+        setError('This order goes back by delivery — complete the return delivery leg instead.');
+        return;
+      }
+      // Pay-before-release: hand over needs the full payment collected first.
+      // Guide staff straight to the payment field instead of failing on the API.
       if (!normalized.paid && normalized.paidAmount < normalized.total) {
         setError('Collect the full payment before claiming this order.');
         const el = document.getElementById(payMethod === 'cash' ? 'payTendered' : 'payReference');
@@ -237,6 +283,7 @@ export function OrderDetailDrawer({ order, open, onClose, onChanged }) {
   const currentIndex = STATUS_ORDER.indexOf(normalized.status);
   const historyByStatus = new Map((normalized.history || []).map((entry) => [entry.status, entry]));
 
+  const pricePending = normalized.pricePending === true;
   const remainingBalance = Math.max(0, normalized.total - normalized.paidAmount);
   const payAmountNum = Number(payAmount);
   const tenderedNum = Number(payTendered);
@@ -244,6 +291,7 @@ export function OrderDetailDrawer({ order, open, onClose, onChanged }) {
     payTendered.trim() !== '' && Number.isFinite(tenderedNum) ? tenderedNum - payAmountNum : null;
   const canRecord =
     !!user?.id &&
+    !pricePending &&
     Number.isFinite(payAmountNum) &&
     payAmountNum > 0 &&
     payAmountNum <= remainingBalance &&
@@ -274,7 +322,7 @@ export function OrderDetailDrawer({ order, open, onClose, onChanged }) {
                   {STATUS[normalized.status].action}
                 </Button>
               )}
-              {!normalized.paid && (
+              {!normalized.paid && !pricePending && (
                 <Button
                   variant="secondary"
                   onClick={recordPayment}
@@ -297,20 +345,29 @@ export function OrderDetailDrawer({ order, open, onClose, onChanged }) {
         <div className="space-y-6">
           <div className="flex flex-wrap items-center justify-between gap-3">
             <StatusBadge status={normalized.status} className="px-3 py-1.5 text-[12.5px]" />
-            <div className="flex items-center gap-2">
+            <div className="flex flex-wrap items-center justify-end gap-2">
+              {normalized.fulfillmentType !== 'dropoff' && (
+                <Badge variant="brand" dot>
+                  {getFulfillmentLabel(normalized.fulfillmentType)}
+                </Badge>
+              )}
               {normalized.rush && (
                 <span className="rounded-full bg-ticket-soft px-2 py-0.5 text-[11px] font-semibold text-ticket">
                   Rush
                 </span>
               )}
-              <span
-                className={cn(
-                  'text-[12.5px] font-medium',
-                  normalized.paid ? 'text-ready' : 'text-ticket'
-                )}
-              >
-                {normalized.paid ? 'Paid' : 'Unpaid'}
-              </span>
+              {pricePending ? (
+                <span className="text-[12.5px] font-medium text-warning">Price pending</span>
+              ) : (
+                <span
+                  className={cn(
+                    'text-[12.5px] font-medium',
+                    normalized.paid ? 'text-ready' : 'text-ticket'
+                  )}
+                >
+                  {normalized.paid ? 'Paid' : 'Unpaid'}
+                </span>
+              )}
             </div>
           </div>
 
@@ -396,8 +453,20 @@ export function OrderDetailDrawer({ order, open, onClose, onChanged }) {
                 </dd>
               </div>
               <div className="flex items-center justify-between gap-4 px-4 py-2.5">
+                <dt className="flex items-center gap-2 text-muted">
+                  <Truck className="h-3.5 w-3.5" aria-hidden="true" /> Fulfillment
+                </dt>
+                <dd className="text-right text-ink">{getFulfillmentLabel(normalized.fulfillmentType)}</dd>
+              </div>
+              <div className="flex items-center justify-between gap-4 px-4 py-2.5">
                 <dt className="text-muted">Weight</dt>
-                <dd className="text-right text-ink">{formatWeight(normalized.weightKg)}</dd>
+                <dd className="text-right text-ink">
+                  {pricePending ? (
+                    <span className="text-warning">Recorded at pickup</span>
+                  ) : (
+                    formatWeight(normalized.weightKg)
+                  )}
+                </dd>
               </div>
               {normalized.addons?.length > 0 && (
                 <div className="flex items-start justify-between gap-4 px-4 py-2.5">
@@ -409,34 +478,80 @@ export function OrderDetailDrawer({ order, open, onClose, onChanged }) {
                   </dd>
                 </div>
               )}
-              <div className="flex items-center justify-between gap-4 px-4 py-2.5">
-                <dt className="text-muted">Base</dt>
-                <dd className="tnum text-right text-ink">{formatPeso(normalized.base)}</dd>
-              </div>
-              <div className="flex items-center justify-between gap-4 px-4 py-2.5">
-                <dt className="text-muted">Add-ons</dt>
-                <dd className="tnum text-right text-ink">{formatPeso(normalized.addonTotal)}</dd>
-              </div>
-              <div className="flex items-center justify-between gap-4 px-4 py-2.5">
-                <dt className="text-muted">Rush fee</dt>
-                <dd className="tnum text-right text-ink">{formatPeso(normalized.rushFee)}</dd>
-              </div>
+              {!pricePending && (
+                <>
+                  <div className="flex items-center justify-between gap-4 px-4 py-2.5">
+                    <dt className="text-muted">Base</dt>
+                    <dd className="tnum text-right text-ink">{formatPeso(normalized.base)}</dd>
+                  </div>
+                  <div className="flex items-center justify-between gap-4 px-4 py-2.5">
+                    <dt className="text-muted">Add-ons</dt>
+                    <dd className="tnum text-right text-ink">{formatPeso(normalized.addonTotal)}</dd>
+                  </div>
+                  <div className="flex items-center justify-between gap-4 px-4 py-2.5">
+                    <dt className="text-muted">Rush fee</dt>
+                    <dd className="tnum text-right text-ink">{formatPeso(normalized.rushFee)}</dd>
+                  </div>
+                </>
+              )}
+              {normalized.fulfillmentType !== 'dropoff' && (
+                <div className="flex items-center justify-between gap-4 px-4 py-2.5">
+                  <dt className="text-muted">Delivery fee</dt>
+                  <dd className="tnum text-right text-ink">{formatPeso(normalized.deliveryFee)}</dd>
+                </div>
+              )}
               <div className="flex items-center justify-between gap-4 bg-cloth-2/60 px-4 py-3">
                 <dt className="text-[12px] font-semibold uppercase tracking-[0.1em] text-muted">Total</dt>
-                <dd className="tnum text-right font-display text-[19px] text-ink">{formatPeso(normalized.total)}</dd>
-              </div>
-              <div className="flex items-center justify-between gap-4 px-4 py-2.5">
-                <dt className="text-muted">Paid amount</dt>
-                <dd className="tnum text-right text-ink">{formatPeso(normalized.paidAmount)}</dd>
-              </div>
-              <div className="flex items-center justify-between gap-4 px-4 py-2.5">
-                <dt className="text-muted">Balance</dt>
-                <dd className={cn('tnum text-right font-medium', normalized.paid ? 'text-ready' : 'text-ticket')}>
-                  {formatPeso(Math.max(0, normalized.total - normalized.paidAmount))}
+                <dd className="tnum text-right font-display text-[19px] text-ink">
+                  {pricePending ? (
+                    <span className="font-sans text-[13px] font-medium text-warning">Pending weigh-in</span>
+                  ) : (
+                    formatPeso(normalized.total)
+                  )}
                 </dd>
               </div>
+              {!pricePending && (
+                <>
+                  <div className="flex items-center justify-between gap-4 px-4 py-2.5">
+                    <dt className="text-muted">Paid amount</dt>
+                    <dd className="tnum text-right text-ink">{formatPeso(normalized.paidAmount)}</dd>
+                  </div>
+                  <div className="flex items-center justify-between gap-4 px-4 py-2.5">
+                    <dt className="text-muted">Balance</dt>
+                    <dd className={cn('tnum text-right font-medium', normalized.paid ? 'text-ready' : 'text-ticket')}>
+                      {formatPeso(Math.max(0, normalized.total - normalized.paidAmount))}
+                    </dd>
+                  </div>
+                </>
+              )}
             </dl>
           </section>
+
+          {normalized.deliveries.length > 0 && (
+            <section aria-labelledby="delivery-heading">
+              <div className="mb-3 flex items-center justify-between gap-2">
+                <h3 id="delivery-heading" className="text-[12px] font-semibold uppercase tracking-[0.12em] text-muted">
+                  Pickup &amp; delivery
+                </h3>
+                <span className="text-[11.5px] text-muted">
+                  {pricePending
+                    ? 'Weigh the bag at pickup to price the order'
+                    : 'Rider flow uses active staff accounts'}
+                </span>
+              </div>
+              <div className="space-y-3">
+                {normalized.deliveries.map((leg) => (
+                  <DeliveryLegPanel
+                    key={leg.id}
+                    leg={leg}
+                    order={normalized}
+                    riders={riders}
+                    refresh={refresh}
+                  />
+                ))}
+              </div>
+            </section>
+          )}
 
           <section aria-labelledby="payments-heading">
             <h3 id="payments-heading" className="mb-3 text-[12px] font-semibold uppercase tracking-[0.12em] text-muted">
@@ -476,7 +591,14 @@ export function OrderDetailDrawer({ order, open, onClose, onChanged }) {
               </p>
             )}
 
-            {!normalized.paid && (
+            {pricePending && !normalized.paid && (
+              <p className="mt-3 rounded-panel border border-warning/30 bg-warning-soft px-4 py-3 text-[12.5px] text-warning">
+                Payment is collected once the rider records the actual weight at pickup. The price is
+                computed from the catalog at that moment.
+              </p>
+            )}
+
+            {!normalized.paid && !pricePending && (
               <div className="mt-3 grid gap-3 rounded-panel border border-line bg-cloth-2/50 px-4 py-3.5">
                 <div className="flex items-center justify-between gap-2">
                   <span className="text-[12px] font-medium text-muted">Payment amount</span>
@@ -549,7 +671,7 @@ export function OrderDetailDrawer({ order, open, onClose, onChanged }) {
               </div>
             )}
 
-            {!normalized.paid && (
+            {!normalized.paid && !pricePending && (
               <div className="mt-3 flex flex-wrap items-center justify-between gap-3 rounded-panel border border-brand-line bg-brand-soft/50 px-4 py-3.5">
                 <div>
                   <p className="text-[13px] font-medium text-ink">GCash, Maya, or any QRPh app</p>

@@ -3,10 +3,14 @@ import QRCode from 'react-qr-code';
 import { LogoMark } from '../ui';
 import {
   formatDate,
+  formatDateOnly,
   formatPeso,
   formatWeight,
   getAddonLabel,
+  getDeliveryKindLabel,
+  getFulfillmentLabel,
   getServiceLabel,
+  isPricePending,
 } from '../../utils';
 
 /**
@@ -27,6 +31,11 @@ export function ClaimStub({ order, className = '' }) {
   const total = order.total ?? 0;
   const paid = order.paid ?? false;
   const createdAt = order.createdAt ?? order.created_at;
+  const fulfillmentType = order.fulfillmentType || 'dropoff';
+  const deliveries = order.deliveries || [];
+  const deliveryFee = order.deliveryFee ?? 0;
+  const pricePending = isPricePending(order);
+  const paysOnDelivery = fulfillmentType === 'delivery' || fulfillmentType === 'pickup_and_delivery';
 
   return (
     <article className={`stub-sheet rounded-stub border border-line bg-cloth p-5 ${className}`}>
@@ -68,10 +77,26 @@ export function ClaimStub({ order, className = '' }) {
             {rush ? <span className="ml-1.5 font-medium text-ticket">· Rush</span> : null}
           </dd>
         </div>
+        {fulfillmentType !== 'dropoff' && (
+          <div className="flex justify-between gap-4">
+            <dt className="text-muted">Fulfillment</dt>
+            <dd className="text-right text-ink">{getFulfillmentLabel(fulfillmentType)}</dd>
+          </div>
+        )}
         <div className="flex justify-between gap-4">
           <dt className="text-muted">Weight</dt>
-          <dd className="text-right text-ink">{formatWeight(weightKg)}</dd>
+          <dd className="text-right text-ink">
+            {pricePending ? 'Recorded at pickup' : formatWeight(weightKg)}
+          </dd>
         </div>
+        {deliveries.map((leg) => (
+          <div key={leg.id || `${leg.kind}-${leg.scheduledDate}`} className="flex justify-between gap-4">
+            <dt className="text-muted">{getDeliveryKindLabel(leg.kind)}</dt>
+            <dd className="text-right text-ink">
+              {formatDateOnly(leg.scheduledDate)} · {leg.slotLabel}
+            </dd>
+          </div>
+        ))}
         {addons?.length > 0 && (
           <div className="flex justify-between gap-4">
             <dt className="text-muted">Add-ons</dt>
@@ -92,11 +117,21 @@ export function ClaimStub({ order, className = '' }) {
 
       <div className="flex items-end justify-between gap-4">
         <div>
-          <p className="text-[11.5px] text-muted">Total</p>
-          <p className="tnum font-display text-[22px] leading-tight text-ink">{formatPeso(total)}</p>
+          <p className="text-[11.5px] text-muted">
+            Total{deliveryFee > 0 ? ` (incl. ${formatPeso(deliveryFee)} delivery)` : ''}
+          </p>
+          <p className="tnum font-display text-[22px] leading-tight text-ink">
+            {pricePending ? 'Pending' : formatPeso(total)}
+          </p>
         </div>
         <span className={`text-[11.5px] font-medium ${paid ? 'text-ready' : 'text-ticket'}`}>
-          {paid ? 'Paid' : 'Pay on pickup'}
+          {paid
+            ? 'Paid'
+            : pricePending
+              ? 'Price confirmed at pickup'
+              : paysOnDelivery
+                ? 'Pay on delivery'
+                : 'Pay on pickup'}
         </span>
       </div>
 

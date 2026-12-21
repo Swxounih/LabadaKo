@@ -3,9 +3,10 @@
  * Handles reusable customer records
  */
 const { query, queryOne, insert, execute } = require('../config/database');
+const { parseAddressComponents } = require('../utils/address');
 
 const CUSTOMER_COLUMNS = `
-  id, given_name, middle_name, surname, phone, email, address, notes,
+  id, given_name, middle_name, surname, phone, email, address, address_components, notes,
   created_at, updated_at
 `;
 
@@ -24,6 +25,7 @@ function toCustomer(row) {
     phone: row.phone,
     email: row.email,
     address: row.address,
+    addressComponents: parseAddressComponents(row.address_components),
     notes: row.notes,
     createdAt: row.created_at,
     updatedAt: row.updated_at,
@@ -90,13 +92,23 @@ async function createCustomer(data) {
     phone = null,
     email = null,
     address = null,
+    addressComponents = null,
     notes = null,
   } = data;
 
   const customerId = await insert(
-    `INSERT INTO customers (given_name, middle_name, surname, phone, email, address, notes)
-     VALUES (?, ?, ?, ?, ?, ?, ?)`,
-    [givenName, middleName, surname, phone, email, address, notes]
+    `INSERT INTO customers (given_name, middle_name, surname, phone, email, address, address_components, notes)
+     VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
+    [
+      givenName,
+      middleName,
+      surname,
+      phone,
+      email,
+      address,
+      addressComponents ? JSON.stringify(addressComponents) : null,
+      notes,
+    ]
   );
 
   return findById(customerId);
@@ -106,7 +118,10 @@ async function createCustomer(data) {
  * Update customer
  */
 async function updateCustomer(id, updates) {
-  const allowed = ['given_name', 'middle_name', 'surname', 'phone', 'email', 'address', 'notes'];
+  const allowed = [
+    'given_name', 'middle_name', 'surname', 'phone', 'email',
+    'address', 'address_components', 'notes',
+  ];
   const set = [];
   const params = [];
 
@@ -114,7 +129,11 @@ async function updateCustomer(id, updates) {
     const dbKey = key.replace(/([A-Z])/g, '_$1').toLowerCase();
     if (allowed.includes(dbKey)) {
       set.push(`${dbKey} = ?`);
-      params.push(value);
+      if (dbKey === 'address_components') {
+        params.push(value ? JSON.stringify(value) : null);
+      } else {
+        params.push(value);
+      }
     }
   }
 

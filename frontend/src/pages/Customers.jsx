@@ -3,7 +3,8 @@ import { useSearchParams } from 'react-router-dom';
 import { Plus, Search, UserPlus, X } from 'lucide-react';
 import { customersApi } from '../services/api';
 import { useApi } from '../hooks';
-import { Button, Drawer, EmptyState, Input, PageHeader, Skeleton, Table } from '../components/ui';
+import { AddressPicker, Button, Drawer, EmptyState, Input, PageHeader, Skeleton, Table } from '../components/ui';
+import { addressStateFromRecord, addressStateToPayload, validateAddressState } from '../utils/address';
 import { formatPeso } from '../utils';
 
 function CustomerDrawer({ customer, open, onClose, onSaved }) {
@@ -15,7 +16,7 @@ function CustomerDrawer({ customer, open, onClose, onSaved }) {
         surname: customer.surname || '',
         phone: customer.phone || '',
         email: customer.email || '',
-        address: customer.address || '',
+        addressState: addressStateFromRecord(customer),
         notes: customer.notes || '',
       };
     }
@@ -25,7 +26,7 @@ function CustomerDrawer({ customer, open, onClose, onSaved }) {
       surname: '',
       phone: '',
       email: '',
-      address: '',
+      addressState: addressStateFromRecord(null),
       notes: '',
     };
   });
@@ -44,13 +45,17 @@ function CustomerDrawer({ customer, open, onClose, onSaved }) {
     const nextErrors = {};
     if (!form.givenName) nextErrors.givenName = 'Given name is required';
     if (!form.surname) nextErrors.surname = 'Surname is required';
+    const addressIssue = validateAddressState(form.addressState);
+    if (addressIssue) nextErrors.address = addressIssue;
     setErrors(nextErrors);
     if (Object.keys(nextErrors).length) return;
 
     setBusy(true);
     setError(null);
     try {
-      await saveCustomer(form);
+      const { addressState, ...rest } = form;
+      const payload = { ...rest, ...addressStateToPayload(addressState) };
+      await saveCustomer(payload);
       onSaved?.();
       onClose?.();
     } catch (err) {
@@ -121,14 +126,16 @@ function CustomerDrawer({ customer, open, onClose, onSaved }) {
             placeholder="customer@email.com"
           />
         </div>
-        <Input
+        <AddressPicker
           label="Address"
-          name="address"
-          as="textarea"
-          rows={2}
-          value={form.address}
-          onChange={(e) => setForm((p) => ({ ...p, address: e.target.value }))}
-          placeholder="Optional: for delivery or records"
+          idPrefix="customer-address"
+          value={form.addressState}
+          onChange={(next) => {
+            setForm((p) => ({ ...p, addressState: next }));
+            if (errors.address) setErrors((p) => ({ ...p, address: null }));
+          }}
+          error={errors.address}
+          helperText="Optional: used to prefill delivery orders."
         />
         <Input
           label="Notes"

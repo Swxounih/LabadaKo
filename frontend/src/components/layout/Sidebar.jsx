@@ -7,6 +7,7 @@ import {
   Pin,
   PinOff,
   Store,
+  Truck,
   Users,
   Settings,
   Package,
@@ -20,6 +21,7 @@ import { useAuth } from '../../hooks/useAuth';
 const primaryNav = [
   { to: '/dashboard', label: 'Dashboard', icon: LayoutDashboard },
   { to: '/orders', label: 'Orders', icon: ClipboardList },
+  { to: '/deliveries', label: 'Deliveries', icon: Truck },
   { to: '/reports', label: 'Reports', icon: BarChart3 },
   { to: '/customers', label: 'Customers', icon: Users },
   { to: '/services', label: 'Services', icon: Package },
