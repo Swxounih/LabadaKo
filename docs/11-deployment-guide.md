@@ -2,7 +2,7 @@
 
 ## 11.1 Current state
 
-**Implemented:** local development setup, database init/seed/migrate scripts (v2, 13 tables), session authentication with route guards, an Express production mode that serves the built SPA, and a Playwright auth-flow suite.
+**Implemented:** local development setup, database init/seed/migrate scripts (v2, 17 tables), session authentication with route guards, an Express production mode that serves the built SPA, and a Playwright auth-flow suite.
 
 **Not implemented:** full authorization enforcement (reports role decision pending; OWNER-only routes for employees/settings *are* enforced), idle-session expiry, database backups, monitoring, and CI/CD. Login/tracking rate limiting and the production container/Railway configuration **are** implemented (see §11.5). The application should be treated as **local/staging only** until the gaps in [07-authentication-authorization.md](07-authentication-authorization.md) §7.1 are closed.
 
@@ -28,7 +28,7 @@ npm run install:all
 Copy-Item backend/.env.example backend/.env
 # Edit backend/.env with your MySQL credentials
 
-# 3. Create the v2 schema with 16 tables (runs database/schema_v2.sql; incl. pickup & delivery)
+# 3. Create the v2 schema with 17 tables (runs database/schema_v2.sql; incl. pickup & delivery)
 #    Existing v2 database? node backend/scripts/migrate-delivery.js   (idempotent; back up first)
 #    Existing v1 database? Apply schema_v2.sql first, then:
 #    node backend/scripts/migrate-v2.js   (backfills from v1 columns; back up first)
@@ -76,7 +76,7 @@ Never commit `backend/.env` or any real credentials. Only `backend/.env.example`
 
 | Script | Command | What it does |
 |---|---|---|
-| Init | `npm run db:init` | Executes `database/schema_v2.sql`; creates the database and all 13 tables + indexes |
+| Init | `npm run db:init` | Executes `database/schema_v2.sql`; creates the database and all 17 tables + indexes |
 | Seed | `npm run db:seed` | Executes `database/seeds_v2.sql`; RBAC matrix, default `owner`/`staff` users (`changeme123` — change!), catalog, sample orders |
 | Migrate v1→v2 | `node backend/scripts/migrate-v2.js` | Backfills v2 fields from an existing v1 database (run after `schema_v2.sql` exists on that DB; back up first) |
 | Migrate delivery | `npm run db:migrate:delivery` (from `backend/`) or `node backend/scripts/migrate-delivery.js` | Idempotently adds pickup & delivery tables/columns/settings backfill to an existing v2 DB (fresh installs already get them from `schema_v2.sql`) |
@@ -183,7 +183,7 @@ Before any public deployment:
 | Start (development) | `npm run dev` |
 | Start (production) | `NODE_ENV=production npm start` under PM2/systemd |
 | Check health | `curl http://<host>/health` |
-| Apply schema to a new DB | `npm run db:init` (v2, 16 tables incl. delivery) |
+| Apply schema to a new DB | `npm run db:init` (v2, 17 tables incl. delivery) |
 | Migrate a v1 DB to v2 | Back up, apply `schema_v2.sql` (`db:init` on that DB), then `node backend/scripts/migrate-v2.js` |
 | Migrate delivery on an existing v2 DB | Back up, then `node backend/scripts/migrate-delivery.js` (or rely on boot-time `ensureDeliverySchema()`); verify `/api/public/info` |
 | Seed development data | `npm run db:seed` (never on production data; change seeded passwords immediately if ever shared) |

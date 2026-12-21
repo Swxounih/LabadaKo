@@ -2,7 +2,7 @@
 
 ## 5.1 Overview
 
-**Implemented database:** one MySQL 8 schema named `labadako`, created by `database/schema_v2.sql` (`npm run db:init`). It contains **13 tables**:
+**Implemented database:** one MySQL 8 schema named `labadako`, created by `database/schema_v2.sql` (`npm run db:init`). It contains **17 tables**:
 
 | Group | Tables |
 |---|---|
@@ -10,12 +10,13 @@
 | Customers | `customers` |
 | Catalog | `services`, `addons` |
 | Orders | `orders`, `order_addons`, `order_status_history` |
-| Payments | `payments` |
+| Payments | `payments`, `payment_attempts` |
+| Delivery | `delivery_zones`, `deliveries`, `delivery_events` |
 | System | `business_settings` (singleton), `audit_logs` |
 
 **What is actually used today** (important — schema landing ≠ wired up):
 
-- **Fully used:** `roles`/`users` (login, session auth), `services`/`addons` (catalog + DB-driven pricing), `orders`, `order_addons`, `order_status_history`, `payments` (routes registered; drawer records payments), `customers` (CRUD endpoints/page + intake linking), `business_settings` (settings endpoints/page).
+- **Fully used:** `roles`/`users` (login, session auth), `services`/`addons` (catalog + DB-driven pricing), `orders`, `order_addons`, `order_status_history`, `payments` (manual full-settlement and settled Xendit attempts), `payment_attempts` (Xendit QR flows), `customers` (CRUD endpoints/page + intake linking), `business_settings` and `delivery_zones` (settings endpoints/page), `deliveries` and `delivery_events` (pickup & delivery legs + history).
 - **Created but still unused:** `audit_logs` + `AuditLog` model — no code writes audit logs yet; attribution rides on `changed_by`/history columns. Orders still also carry the boolean `paid` flag (kept in sync when payments reach the total; legacy `PATCH /orders/:id/pay` writes no payment row, and reports still derive “collected” from the flag — see §5.9).
 
 The v1 two-table schema (`database/schema.sql`: `orders` + `status_history`) is superseded. Existing v1 databases migrate with `backend/scripts/migrate-v2.js` after applying `schema_v2.sql` (run `npm run db:init` against the target DB first so the v2 tables exist).
@@ -35,6 +36,14 @@ erDiagram
   ORDERS ||--o{ ORDER_STATUS_HISTORY : "records"
   ORDERS ||--o{ PAYMENTS : "settled by"
   USERS ||--o{ PAYMENTS : "receives"
+  ORDERS ||--o{ PAYMENT_ATTEMPTS : "attempted via"
+  USERS ||--o{ PAYMENT_ATTEMPTS : "initiates"
+  PAYMENTS ||--o| PAYMENT_ATTEMPTS : "settles"
+  ORDERS ||--o{ DELIVERIES : "fulfilled by"
+  DELIVERY_ZONES ||--o{ DELIVERIES : "priced by"
+  USERS ||--o{ DELIVERIES : "rider / created by"
+  DELIVERIES ||--o{ DELIVERY_EVENTS : "logs"
+  USERS ||--o{ DELIVERY_EVENTS : "changes"
   USERS ||--o{ ORDER_STATUS_HISTORY : "changed by"
   USERS ||--o{ AUDIT_LOGS : "acts"
 
@@ -48,15 +57,19 @@ erDiagram
     VARCHAR walkin_phone
     TINYINT service_id FK
     INT user_id FK
+    ENUM fulfillment_type
     DECIMAL weight_kg
     TINYINT rush
     DECIMAL base_price
     DECIMAL addon_total
     DECIMAL rush_fee
+    DECIMAL delivery_fee
     DECIMAL total
     TINYINT paid
     ENUM status
     TEXT notes
+    DATETIME weighed_at
+    INT weighed_by FK
     DATETIME created_at
     DATETIME ready_at
     DATETIME claimed_at
@@ -74,11 +87,65 @@ erDiagram
     INT id PK
     INT order_id FK
     DECIMAL amount
+    DECIMAL tendered_amount
+    DECIMAL change_due
     ENUM method
+    VARCHAR channel
     VARCHAR reference
     INT received_by FK
     TEXT notes
     DATETIME created_at
+  }
+
+  PAYMENT_ATTEMPTS {
+    INT id PK
+    INT order_id FK
+    VARCHAR channel_code
+    VARCHAR reference_id UK
+    VARCHAR provider_payment_request_id UK
+    VARCHAR provider_payment_id
+    DECIMAL amount
+    ENUM status
+    TEXT qr_payload
+    INT initiated_by FK
+    INT payment_id FK
+    DATETIME expires_at
+    DATETIME settled_at
+  }
+
+  DELIVERIES {
+    INT id PK
+    INT order_id FK
+    ENUM kind
+    ENUM status
+    TEXT address
+    INT zone_id FK
+    VARCHAR zone_name
+    DECIMAL fee
+    DATE scheduled_date
+    VARCHAR slot_label
+    INT assigned_to FK
+    DATETIME dispatched_at
+    DATETIME delivered_at
+    VARCHAR failure_reason
+  }
+
+  DELIVERY_EVENTS {
+    BIGINT id PK
+    INT delivery_id FK
+    VARCHAR status
+    VARCHAR note
+    INT changed_by FK
+    DATETIME changed_at
+  }
+
+  DELIVERY_ZONES {
+    INT id PK
+    VARCHAR name
+    VARCHAR barangay_code UK
+    DECIMAL fee
+    VARCHAR eta_text
+    TINYINT active
   }
 
   SERVICES {
@@ -128,7 +195,7 @@ Enforcement note: `requireRole('OWNER')` is applied to the employees and setting
 - `services(id TINYINT PK, code UNIQUE, name, description, price_per_kg DECIMAL(10,2), min_kg DECIMAL(4,2) DEFAULT 3, active, sort_order, timestamps)`.
 - `addons(id SMALLINT PK, code UNIQUE, name, description, price DECIMAL(10,2), type ENUM('flat','percent'), active, sort_order, timestamps)`.
 
-`GET /api/services` serves these tables (including `id` since the 2026-12-11 fix). `Service` model CRUD exists, but there are no admin endpoints/UI yet.
+`GET /api/services` serves these tables (including `id` since the 2026-12-11 fix). `/api/services/*` and `/api/addons/*` admin endpoints and the Services page are implemented (create/edit/deactivate, flat/percent add-ons).
 
 > **Pricing is DB-driven (fixed 2026-12-11):** `computePrice` in `backend/src/utils/pricing.js` now takes `ratePerKg`, per-service `minKg`, and add-on rows (`{code, price, type}`) from these tables — flat add-ons add their price, percent add-ons add a percentage of the base. Quotes and order creation resolve rows via the `Service` model, so dynamically created services/add-ons (including uppercase codes and per-service minimums like `dry_clean` = 1 kg) work without code changes. The legacy hardcoded `SERVICE_RATES`/`ADDONS` exports remain in the util for backward compatibility but are no longer used for computation. Note: selecting both the rush *flag* and the percent-type `rush` add-on applies both surcharges — pick one in the UI flow. Covered by `backend/tests/pricing.test.js`.
 

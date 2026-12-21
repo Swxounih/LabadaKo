@@ -2,7 +2,7 @@
 
 Requirements use stable identifiers so code, tests, and the checklist can reference them. **Status** reflects the repository today: IMPLEMENTED, PARTIALLY IMPLEMENTED, or PLANNED.
 
-**Last audited against the v2 migration + management modules + fix waves:** 2026-12-11. Statuses below reflect the normalized 13-table schema (`database/schema_v2.sql`), session auth with OWNER-route enforcement, DB-driven pricing, and routed payments. “Implemented” in schema/model layers alone (no route/UI) is recorded as PARTIALLY IMPLEMENTED.
+**Last audited against the v2 migration + management modules + fix waves:** 2026-12-11. Statuses below reflect the normalized v2 schema (`database/schema_v2.sql`, now 17 tables), session auth with OWNER-route enforcement, DB-driven pricing, and routed payments. “Implemented” in schema/model layers alone (no route/UI) is recorded as PARTIALLY IMPLEMENTED.
 
 ## 3.1 Authentication and sessions
 
