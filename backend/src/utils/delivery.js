@@ -100,6 +100,17 @@ function matchesZoneBarangay(zoneBarangayCode, addressBarangayCode) {
   return Boolean(addressBarangayCode) && zoneBarangayCode === addressBarangayCode;
 }
 
+/**
+ * Street / house / unit no. is required on every delivery order so riders have
+ * more than just the barangay. Returns an error message or null.
+ */
+function deliveryStreetError(value) {
+  const street = String(value ?? '').trim();
+  if (!street) return 'Street / house / unit no. is required for delivery';
+  if (street.length > 200) return 'Street / house / unit no. is too long';
+  return null;
+}
+
 module.exports = {
   FULFILLMENT_TYPES,
   DELIVERY_KINDS,
@@ -117,4 +128,5 @@ module.exports = {
   computeDeliveryFee,
   isValidSlot,
   matchesZoneBarangay,
+  deliveryStreetError,
 };

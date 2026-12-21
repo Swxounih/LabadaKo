@@ -23,6 +23,7 @@ const {
   computeDeliveryFee,
   isValidSlot,
   matchesZoneBarangay,
+  deliveryStreetError,
 } = require('../utils/delivery');
 
 const PAYMENT_METHODS = ['cash', 'ewallet', 'bank_transfer', 'card', 'other'];
@@ -116,6 +117,9 @@ function createDeliveryService() {
     const address = String(input.deliveryAddress || '').trim();
     if (!address) throw badRequest('Delivery address is required');
     if (address.length > 500) throw badRequest('Delivery address is too long');
+
+    const streetIssue = deliveryStreetError(input.deliveryStreet);
+    if (streetIssue) throw badRequest(streetIssue);
 
     const zoneId = Number(input.deliveryZoneId);
     if (!Number.isInteger(zoneId) || zoneId <= 0) {

@@ -84,7 +84,7 @@ export function addressStateFromRecord(record) {
   return { ...EMPTY_ADDRESS_STATE, components: null };
 }
 
-export function validateAddressState(state, { required = false } = {}) {
+export function validateAddressState(state, { required = false, requireStreet = false } = {}) {
   if (!state || state.mode === 'manual') {
     const text = String(state?.manualText || '').trim();
     if (required && !text) return 'Enter the address.';
@@ -97,6 +97,9 @@ export function validateAddressState(state, { required = false } = {}) {
   }
   if (!c.regionCode || !c.cityCode || !c.barangayCode) {
     return 'Complete the address: select a region, city/municipality and barangay.';
+  }
+  if (requireStreet && !String(c.street || '').trim()) {
+    return 'Enter the street / house / unit no.';
   }
   return null;
 }

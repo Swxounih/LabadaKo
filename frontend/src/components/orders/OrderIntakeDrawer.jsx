@@ -213,6 +213,13 @@ export function OrderIntakeDrawer({ open, onClose, onCreated }) {
   const addressBarangayCode = addressComponents?.barangayCode || '';
   const addressBarangayName = addressComponents?.barangayName || addressBarangayCode;
   const deliveryStreet = addressComponents?.street || '';
+  // Standalone street input is shown for the covered/embedded flow at all times
+  // (even before picking a barangay), except with a legacy zone — its full
+  // AddressPicker already includes the street field.
+  const showStandaloneStreet = municipalityConfigured && !(selectedZone && !selectedZone.barangayCode);
+  const coveredStreetIssue = showStandaloneStreet && !String(deliveryStreet || '').trim()
+    ? 'Enter the street / house / unit no.'
+    : null;
   const outsideCoverage = municipalityConfigured
     && !selectedZone
     && Boolean(addressBarangayCode)
@@ -248,12 +255,13 @@ export function OrderIntakeDrawer({ open, onClose, onCreated }) {
       : null;
   const deliveryAddressPayload = addressStateToPayload(form.deliveryAddressState);
   const deliveryAddressText = deliveryAddressPayload.address.trim();
-  const deliveryAddressIssue = coveredZoneSelected
+  const deliveryAddressIssue = showStandaloneStreet
     ? null
-    : validateAddressState(form.deliveryAddressState, { required: true });
+    : validateAddressState(form.deliveryAddressState, { required: true, requireStreet: true });
   const deliveryComplete =
     !isDeliveryFlow ||
     (!deliveryAddressIssue &&
+      !coveredStreetIssue &&
       !!deliveryAddressText &&
       !!selectedZone &&
       (!hasPickupLeg || (!!form.pickupDate && !!form.pickupSlot)) &&
@@ -345,6 +353,7 @@ export function OrderIntakeDrawer({ open, onClose, onCreated }) {
     setErrors((prev) => ({
       ...prev,
       deliveryAddress: null,
+      deliveryStreet: null,
       deliveryZoneId: null,
       pickupDate: null,
       pickupSlot: null,
@@ -420,13 +429,9 @@ export function OrderIntakeDrawer({ open, onClose, onCreated }) {
 
   const setDeliveryStreet = (street) => {
     setForm((prev) => {
-      if (prev.deliveryAddressState.mode === 'manual') {
-        return {
-          ...prev,
-          deliveryAddressState: { ...prev.deliveryAddressState, manualText: street },
-        };
-      }
-      const components = prev.deliveryAddressState.components || emptyAddressComponents();
+      const components = prev.deliveryAddressState.mode === 'picker'
+        ? (prev.deliveryAddressState.components || emptyAddressComponents())
+        : emptyAddressComponents();
       return {
         ...prev,
         deliveryAddressState: {
@@ -436,7 +441,9 @@ export function OrderIntakeDrawer({ open, onClose, onCreated }) {
         },
       };
     });
-    if (errors.deliveryAddress) setErrors((prev) => ({ ...prev, deliveryAddress: null }));
+    if (errors.deliveryAddress || errors.deliveryStreet) {
+      setErrors((prev) => ({ ...prev, deliveryAddress: null, deliveryStreet: null }));
+    }
   };
 
   const applyCustomer = (customer) => {
@@ -561,7 +568,10 @@ export function OrderIntakeDrawer({ open, onClose, onCreated }) {
           ? 'Select a covered barangay / delivery zone.'
           : 'Select a delivery zone.';
       }
-      if (deliveryAddressIssue && !(municipalityConfigured && !selectedZone)) {
+      if (coveredStreetIssue) {
+        nextErrors.deliveryStreet = coveredStreetIssue;
+      }
+      if (deliveryAddressIssue) {
         nextErrors.deliveryAddress = deliveryAddressIssue;
       }
       if (hasPickupLeg) {
@@ -599,7 +609,7 @@ export function OrderIntakeDrawer({ open, onClose, onCreated }) {
       // Scroll the drawer to the first invalid field (visual order) and focus it
       const fieldOrder = [
         'walkinGivenName', 'walkinSurname', 'walkinPhone',
-        'fulfillmentType', 'deliveryAddress', 'deliveryZoneId',
+        'fulfillmentType', 'deliveryStreet', 'deliveryZoneId', 'deliveryAddress',
         'pickupDate', 'pickupSlot', 'returnDate', 'returnSlot',
         'serviceId', 'weightKg', 'paymentType', 'upfrontTendered', 'upfrontReference',
       ];
@@ -607,7 +617,8 @@ export function OrderIntakeDrawer({ open, onClose, onCreated }) {
       const fieldDomIds = {
         walkinPhone: 'phone',
         paymentType: 'payment-type-upfront',
-        deliveryAddress: municipalityConfigured ? 'order-address-street' : 'order-address-region',
+        deliveryStreet: 'order-address-street',
+        deliveryAddress: 'order-address-street',
       };
       const fieldDomId = fieldDomIds[firstInvalid] || firstInvalid;
       const el = fieldDomId && document.getElementById(fieldDomId);
@@ -657,6 +668,9 @@ export function OrderIntakeDrawer({ open, onClose, onCreated }) {
     if (isDeliveryFlow) {
       orderData.deliveryAddress = deliveryAddressText;
       orderData.deliveryZoneId = selectedZone.id;
+      orderData.deliveryStreet = form.deliveryAddressState.mode === 'manual'
+        ? String(form.deliveryAddressState.manualText || '').trim()
+        : deliveryStreet.trim();
       orderData.deliveryBarangayCode = form.deliveryAddressState.mode === 'picker'
         ? form.deliveryAddressState.components?.barangayCode || null
         : null;
@@ -941,6 +955,21 @@ export function OrderIntakeDrawer({ open, onClose, onCreated }) {
               <div className="grid gap-3 sm:grid-cols-2">
                 {municipalityConfigured ? (
                   <>
+                    {showStandaloneStreet && (
+                      <Input
+                        label="Street / house / unit no."
+                        id="order-address-street"
+                        name="order-addressStreet"
+                        value={deliveryStreet}
+                        onChange={(event) => setDeliveryStreet(event.target.value)}
+                        placeholder="123 Mabini St, Unit 4B"
+                        error={errors.deliveryStreet}
+                        className="sm:col-span-2"
+                        maxLength={200}
+                        helperText="Building, house/unit no. and street for the rider — required for delivery orders."
+                        required
+                      />
+                    )}
                     <Select
                       label="Covered barangay / delivery zone"
                       name="deliveryZoneId"
@@ -955,28 +984,14 @@ export function OrderIntakeDrawer({ open, onClose, onCreated }) {
                       className="sm:col-span-2"
                       required
                     />
-                    {coveredZoneSelected && (
-                      <>
-                        <Input
-                          label="Street / house / unit no."
-                          id="order-address-street"
-                          name="order-addressStreet"
-                          value={deliveryStreet}
-                          onChange={(event) => setDeliveryStreet(event.target.value)}
-                          placeholder="123 Mabini St, Unit 4B"
-                          className="sm:col-span-2"
-                          helperText="Barangay, city and province come from the covered barangay you picked."
-                        />
-                        {deliveryAddressText && (
-                          <p className="flex items-start gap-1.5 rounded-field border border-dashed border-line bg-cloth-2/40 px-3 py-2 text-[12.5px] leading-snug text-muted sm:col-span-2">
-                            <MapPin className="mt-0.5 h-3.5 w-3.5 shrink-0" aria-hidden="true" />
-                            <span>
-                              <span className="font-medium text-ink-2">Delivery address: </span>
-                              {deliveryAddressText}
-                            </span>
-                          </p>
-                        )}
-                      </>
+                    {coveredZoneSelected && deliveryAddressText && (
+                      <p className="flex items-start gap-1.5 rounded-field border border-dashed border-line bg-cloth-2/40 px-3 py-2 text-[12.5px] leading-snug text-muted sm:col-span-2">
+                        <MapPin className="mt-0.5 h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+                        <span>
+                          <span className="font-medium text-ink-2">Delivery address: </span>
+                          {deliveryAddressText}
+                        </span>
+                      </p>
                     )}
                     {selectedZone && !coveredZoneSelected && (
                       <AddressPicker

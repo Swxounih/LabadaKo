@@ -522,6 +522,16 @@ test('zones only cover deliveries to their own barangay unless legacy', () => {
   assert.equal(matchesZoneBarangay(null, BARANGAY_CODE), true);
 });
 
+test('delivery street / house / unit no. is required and length-capped', () => {
+  const { deliveryStreetError } = require('../src/utils/delivery');
+  assert.match(deliveryStreetError(''), /Street \/ house \/ unit no\. is required/);
+  assert.match(deliveryStreetError('   '), /required/);
+  assert.match(deliveryStreetError(null), /required/);
+  assert.equal(deliveryStreetError(' 123 Mabini St, Unit 4B '), null);
+  assert.match(deliveryStreetError('x'.repeat(201)), /too long/);
+  assert.equal(deliveryStreetError('x'.repeat(200)), null);
+});
+
 test('zone payload accepts barangay codes, legacy names, and partial updates', () => {
   const { validateZonePayload } = require('../src/controllers/deliveryController');
 
