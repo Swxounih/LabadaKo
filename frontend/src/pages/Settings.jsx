@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
-import { Building2, Clock, MapPin, Plus, Save, Trash2, Truck } from 'lucide-react';
+import { Building2, Clock, MapPin, Pencil, Plus, Save, Trash2, Truck } from 'lucide-react';
 import { settingsApi } from '../services/api';
 import { useApi } from '../hooks';
 import { useGeoList } from '../hooks/useGeo';
@@ -44,6 +44,10 @@ function ZonesEditor({
   const [formError, setFormError] = useState(null);
   const [busy, setBusy] = useState(false);
   const [notice, setNotice] = useState(null);
+  const [editingId, setEditingId] = useState(null);
+  const [editForm, setEditForm] = useState({ fee: '', etaText: '' });
+  const [editError, setEditError] = useState(null);
+  const [editBusy, setEditBusy] = useState(false);
 
   const municipalityKey = deliveryMunicipalityCode || '';
   const barangaysQuery = useGeoList('barangays', municipalityKey, Boolean(municipalityKey));
@@ -65,6 +69,8 @@ function ZonesEditor({
     // Reset the draft when the delivery municipality changes; its barangays no longer apply.
     // eslint-disable-next-line react-hooks/set-state-in-effect
     setForm(EMPTY_ZONE);
+    setEditingId(null);
+    setEditError(null);
   }, [municipalityKey]);
 
   const loadZones = useCallback(async () => {
@@ -138,6 +144,42 @@ function ZonesEditor({
     }
   };
 
+  const startEdit = (zone) => {
+    setError(null);
+    setEditError(null);
+    setEditingId(zone.id);
+    setEditForm({ fee: String(zone.fee ?? ''), etaText: zone.etaText || '' });
+  };
+
+  const cancelEdit = () => {
+    setEditingId(null);
+    setEditError(null);
+  };
+
+  const saveEdit = async (event, zone) => {
+    event.preventDefault();
+    setEditError(null);
+    const fee = Number(editForm.fee);
+    if (!Number.isFinite(fee) || fee < 0) {
+      setEditError('Enter a fee of 0 or greater.');
+      return;
+    }
+    setEditBusy(true);
+    try {
+      await settingsApi.updateZone(zone.id, {
+        fee,
+        etaText: editForm.etaText.trim() || null,
+      });
+      setEditingId(null);
+      await loadZones();
+      flash('Zone updated');
+    } catch (err) {
+      setEditError(err.message);
+    } finally {
+      setEditBusy(false);
+    }
+  };
+
   const removeZone = async (zone) => {
     if (!window.confirm(`Delete zone "${zone.name}"? Existing deliveries keep their zone name snapshot.`)) {
       return;
@@ -177,41 +219,106 @@ function ZonesEditor({
             <li
               key={zone.id}
               className={cn(
-                'flex flex-wrap items-center gap-3 rounded-panel border border-line px-4 py-3',
+                'rounded-panel border border-line px-4 py-3',
                 zone.active ? 'bg-cloth' : 'bg-cloth-2/50'
               )}
             >
-              <div className="min-w-0 flex-1">
-                <p className={cn('text-[13.5px] font-semibold', zone.active ? 'text-ink' : 'text-muted')}>
-                  {zone.name}
-                  {!zone.active && (
-                    <span className="ml-2 rounded-full bg-cloth-2 px-2 py-0.5 text-[10.5px] font-medium text-muted">
-                      Hidden
+              {editingId === zone.id ? (
+                <form onSubmit={(event) => saveEdit(event, zone)} className="space-y-2.5">
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <p className="text-[13.5px] font-semibold text-ink">{zone.name}</p>
+                    <span className="text-[11.5px] text-muted">
+                      New fee applies to new orders; existing deliveries keep their snapshot.
                     </span>
+                  </div>
+                  <div className="grid gap-3 sm:grid-cols-[1fr_1fr_auto] sm:items-end">
+                    <Input
+                      label="Fee per leg (₱)"
+                      name={`zoneFee-${zone.id}`}
+                      type="number"
+                      inputMode="decimal"
+                      min="0"
+                      step="0.01"
+                      value={editForm.fee}
+                      onChange={(event) => setEditForm((prev) => ({ ...prev, fee: event.target.value }))}
+                      required
+                    />
+                    <Input
+                      label="ETA text (optional)"
+                      name={`zoneEta-${zone.id}`}
+                      value={editForm.etaText}
+                      onChange={(event) => setEditForm((prev) => ({ ...prev, etaText: event.target.value }))}
+                      placeholder="2-3 days"
+                    />
+                    <div className="flex items-center gap-2">
+                      <Button type="submit" size="sm" loading={editBusy} disabled={editBusy}>
+                        <Save className="h-3.5 w-3.5" aria-hidden="true" />
+                        Save
+                      </Button>
+                      <Button type="button" variant="ghost" size="sm" onClick={cancelEdit} disabled={editBusy}>
+                        Cancel
+                      </Button>
+                    </div>
+                  </div>
+                  {editError && (
+                    <p className="text-[12.5px] text-danger" role="alert">
+                      {editError}
+                    </p>
                   )}
-                </p>
-                <p className="mt-0.5 text-[12px] text-muted">
-                  {formatPeso(zone.fee)} per leg
-                  {zone.etaText ? ` · ${zone.etaText}` : ''}
-                  {zone.sortOrder ? ` · order ${zone.sortOrder}` : ''}
-                </p>
-              </div>
-              <Button
-                variant="secondary"
-                size="sm"
-                onClick={() => patchZone(zone, { active: !zone.active })}
-              >
-                {zone.active ? 'Hide' : 'Show'}
-              </Button>
-              <Button
-                variant="ghost"
-                size="sm"
-                onClick={() => removeZone(zone)}
-                aria-label={`Delete zone ${zone.name}`}
-              >
-                <Trash2 className="h-3.5 w-3.5" aria-hidden="true" />
-                Delete
-              </Button>
+                </form>
+              ) : (
+                <div className="flex flex-wrap items-center gap-3">
+                  <div className="min-w-0 flex-1">
+                    <p className={cn('text-[13.5px] font-semibold', zone.active ? 'text-ink' : 'text-muted')}>
+                      {zone.name}
+                      {!zone.active && (
+                        <span className="ml-2 rounded-full bg-cloth-2 px-2 py-0.5 text-[10.5px] font-medium text-muted">
+                          Hidden
+                        </span>
+                      )}
+                      {!zone.barangayCode && (
+                        <span
+                          className="ml-2 rounded-full bg-cloth-2 px-2 py-0.5 text-[10.5px] font-medium text-muted"
+                          title="Free-text zone saved before barangay selection was added. It keeps working; recreate it by barangay to tie it to a covered area."
+                        >
+                          Legacy
+                        </span>
+                      )}
+                    </p>
+                    <p className="mt-0.5 text-[12px] text-muted">
+                      {formatPeso(zone.fee)} per leg
+                      {zone.etaText ? ` · ${zone.etaText}` : ''}
+                      {zone.sortOrder ? ` · order ${zone.sortOrder}` : ''}
+                      {!zone.barangayCode ? ' · not tied to a barangay' : ''}
+                    </p>
+                  </div>
+                  <Button
+                    variant="secondary"
+                    size="sm"
+                    onClick={() => startEdit(zone)}
+                    aria-label={`Edit zone ${zone.name}`}
+                  >
+                    <Pencil className="h-3.5 w-3.5" aria-hidden="true" />
+                    Edit
+                  </Button>
+                  <Button
+                    variant="secondary"
+                    size="sm"
+                    onClick={() => patchZone(zone, { active: !zone.active })}
+                  >
+                    {zone.active ? 'Hide' : 'Show'}
+                  </Button>
+                  <Button
+                    variant="ghost"
+                    size="sm"
+                    onClick={() => removeZone(zone)}
+                    aria-label={`Delete zone ${zone.name}`}
+                  >
+                    <Trash2 className="h-3.5 w-3.5" aria-hidden="true" />
+                    Delete
+                  </Button>
+                </div>
+              )}
             </li>
           ))}
         </ul>

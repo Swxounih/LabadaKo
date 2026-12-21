@@ -511,6 +511,17 @@ test('resolveDeliveryMunicipality enforces the shop province / region', async ()
   );
 });
 
+test('zones only cover deliveries to their own barangay unless legacy', () => {
+  const { matchesZoneBarangay } = require('../src/utils/delivery');
+  assert.equal(matchesZoneBarangay(BARANGAY_CODE, BARANGAY_CODE), true);
+  assert.equal(matchesZoneBarangay(BARANGAY_CODE, MANILA_BARANGAY_CODE), false);
+  assert.equal(matchesZoneBarangay(BARANGAY_CODE, null), false);
+  assert.equal(matchesZoneBarangay(BARANGAY_CODE, ''), false);
+  // Legacy free-text zones are not tied to a barangay
+  assert.equal(matchesZoneBarangay(null, null), true);
+  assert.equal(matchesZoneBarangay(null, BARANGAY_CODE), true);
+});
+
 test('zone payload accepts barangay codes, legacy names, and partial updates', () => {
   const { validateZonePayload } = require('../src/controllers/deliveryController');
 

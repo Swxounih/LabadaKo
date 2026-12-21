@@ -9,6 +9,7 @@ import {
   EMPTY_ADDRESS_STATE,
   addressStateFromRecord,
   addressStateToPayload,
+  emptyAddressComponents,
   isAddressStateEmpty,
   validateAddressState,
 } from '../../utils/address';
@@ -200,6 +201,26 @@ export function OrderIntakeDrawer({ open, onClose, onCreated }) {
   const zones = deliveryConfig?.zones || [];
   const selectedZone = zones.find((z) => z.id === form.deliveryZoneId) || null;
   const deliveryFee = selectedZone ? Number(selectedZone.fee) * legs.length : 0;
+  // When the shop has a PSGC delivery municipality, the covered barangay (zone)
+  // drives the address's barangay/city/province; staff only adds street/house.
+  const municipalityConfigured = Boolean(deliveryConfig?.deliveryMunicipalityCode);
+  const coveredZones = zones.filter((z) => z.barangayCode);
+  const legacyZones = zones.filter((z) => !z.barangayCode);
+  const coveredZoneSelected = municipalityConfigured && Boolean(selectedZone?.barangayCode);
+  const addressComponents = form.deliveryAddressState.mode === 'picker'
+    ? (form.deliveryAddressState.components || null)
+    : null;
+  const addressBarangayCode = addressComponents?.barangayCode || '';
+  const addressBarangayName = addressComponents?.barangayName || addressBarangayCode;
+  const deliveryStreet = addressComponents?.street || '';
+  const outsideCoverage = municipalityConfigured
+    && !selectedZone
+    && Boolean(addressBarangayCode)
+    && !coveredZones.some((z) => z.barangayCode === addressBarangayCode);
+  const zoneOptions = [...coveredZones, ...legacyZones].map((z) => ({
+    value: z.id,
+    label: `${z.name} · ${formatPeso(z.fee)}${z.etaText ? ` · ${z.etaText}` : ''}${z.barangayCode ? '' : ' · legacy zone'}`,
+  }));
 
   const weight = Number(form.weightKg);
   const hasWeight = Number.isFinite(weight) && weight > 0;
@@ -227,7 +248,9 @@ export function OrderIntakeDrawer({ open, onClose, onCreated }) {
       : null;
   const deliveryAddressPayload = addressStateToPayload(form.deliveryAddressState);
   const deliveryAddressText = deliveryAddressPayload.address.trim();
-  const deliveryAddressIssue = validateAddressState(form.deliveryAddressState, { required: true });
+  const deliveryAddressIssue = coveredZoneSelected
+    ? null
+    : validateAddressState(form.deliveryAddressState, { required: true });
   const deliveryComplete =
     !isDeliveryFlow ||
     (!deliveryAddressIssue &&
@@ -357,20 +380,97 @@ export function OrderIntakeDrawer({ open, onClose, onCreated }) {
     }));
   };
 
+  const buildCoveredComponents = (zone, street = '') => ({
+    ...emptyAddressComponents(),
+    street,
+    regionCode: deliveryConfig?.deliveryRegionCode || '',
+    regionName: deliveryConfig?.deliveryRegionName || '',
+    provinceCode: deliveryConfig?.deliveryProvinceCode || '',
+    provinceName: deliveryConfig?.deliveryProvinceName || '',
+    cityCode: deliveryConfig?.deliveryMunicipalityCode || '',
+    cityName: deliveryConfig?.deliveryMunicipality || '',
+    barangayCode: zone.barangayCode,
+    barangayName: zone.name,
+  });
+
+  const selectDeliveryZone = (zoneId) => {
+    const zone = zones.find((z) => z.id === zoneId) || null;
+    setForm((prev) => {
+      const prevComponents = prev.deliveryAddressState.mode === 'picker'
+        ? (prev.deliveryAddressState.components || null)
+        : null;
+      const street = prevComponents?.street || '';
+      let nextAddress = prev.deliveryAddressState;
+      if (zone?.barangayCode) {
+        // Covered barangay: its PSGC parts fill region/province/city/barangay.
+        nextAddress = { mode: 'picker', components: buildCoveredComponents(zone, street), manualText: '' };
+      } else if (zone) {
+        // Legacy free-text zone: keep the street, clear directory parts so the
+        // full address is entered for this zone.
+        nextAddress = prev.deliveryAddressState.mode === 'manual'
+          ? prev.deliveryAddressState
+          : { mode: 'picker', components: { ...emptyAddressComponents(), street }, manualText: '' };
+      }
+      return { ...prev, deliveryZoneId: zone ? zone.id : null, deliveryAddressState: nextAddress };
+    });
+    if (errors.deliveryZoneId || errors.deliveryAddress) {
+      setErrors((prev) => ({ ...prev, deliveryZoneId: null, deliveryAddress: null }));
+    }
+  };
+
+  const setDeliveryStreet = (street) => {
+    setForm((prev) => {
+      if (prev.deliveryAddressState.mode === 'manual') {
+        return {
+          ...prev,
+          deliveryAddressState: { ...prev.deliveryAddressState, manualText: street },
+        };
+      }
+      const components = prev.deliveryAddressState.components || emptyAddressComponents();
+      return {
+        ...prev,
+        deliveryAddressState: {
+          mode: 'picker',
+          components: { ...components, street },
+          manualText: '',
+        },
+      };
+    });
+    if (errors.deliveryAddress) setErrors((prev) => ({ ...prev, deliveryAddress: null }));
+  };
+
   const applyCustomer = (customer) => {
-    setForm((prev) => ({
-      ...prev,
-      customerId: customer.id,
-      walkinGivenName: customer.givenName || '',
-      walkinMiddleName: customer.middleName || '',
-      walkinSurname: customer.surname || '',
-      walkinPhone: customer.phone ? formatPhPhone(customer.phone) : prev.walkinPhone,
-      // Prefill the delivery address from the customer's saved address when the
-      // staff member hasn't typed one yet.
-      ...(isAddressStateEmpty(prev.deliveryAddressState) && (customer.addressComponents || customer.address)
-        ? { deliveryAddressState: addressStateFromRecord(customer) }
-        : {}),
-    }));
+    const prefilled = addressStateFromRecord(customer);
+    const matchedZone = municipalityConfigured
+      && prefilled.mode === 'picker'
+      && prefilled.components?.barangayCode
+      ? coveredZones.find((z) => z.barangayCode === prefilled.components.barangayCode) || null
+      : null;
+    setForm((prev) => {
+      const canPrefill = isAddressStateEmpty(prev.deliveryAddressState)
+        && (customer.addressComponents || customer.address);
+      let nextAddressState = prev.deliveryAddressState;
+      if (canPrefill) {
+        nextAddressState = matchedZone
+          ? {
+              mode: 'picker',
+              components: buildCoveredComponents(matchedZone, prefilled.components?.street || ''),
+              manualText: '',
+            }
+          : prefilled;
+      }
+      const nextZoneId = canPrefill && matchedZone ? matchedZone.id : prev.deliveryZoneId;
+      return {
+        ...prev,
+        customerId: customer.id,
+        walkinGivenName: customer.givenName || '',
+        walkinMiddleName: customer.middleName || '',
+        walkinSurname: customer.surname || '',
+        walkinPhone: customer.phone ? formatPhPhone(customer.phone) : prev.walkinPhone,
+        deliveryAddressState: nextAddressState,
+        deliveryZoneId: nextZoneId,
+      };
+    });
     setDuplicateCustomer(null);
     setCustomerResults([]);
     setShowCustomerSearch(false);
@@ -380,6 +480,7 @@ export function OrderIntakeDrawer({ open, onClose, onCreated }) {
       walkinSurname: null,
       walkinPhone: null,
       deliveryAddress: null,
+      deliveryZoneId: null,
     }));
   };
 
@@ -455,11 +556,13 @@ export function OrderIntakeDrawer({ open, onClose, onCreated }) {
       if (!deliveryEnabled) {
         nextErrors.fulfillmentType = 'Pickup & delivery is turned off in Settings.';
       }
-      if (deliveryAddressIssue) {
-        nextErrors.deliveryAddress = deliveryAddressIssue;
-      }
       if (!selectedZone) {
-        nextErrors.deliveryZoneId = 'Select a delivery zone.';
+        nextErrors.deliveryZoneId = municipalityConfigured
+          ? 'Select a covered barangay / delivery zone.'
+          : 'Select a delivery zone.';
+      }
+      if (deliveryAddressIssue && !(municipalityConfigured && !selectedZone)) {
+        nextErrors.deliveryAddress = deliveryAddressIssue;
       }
       if (hasPickupLeg) {
         if (!form.pickupDate) nextErrors.pickupDate = 'Choose a pickup date.';
@@ -504,7 +607,7 @@ export function OrderIntakeDrawer({ open, onClose, onCreated }) {
       const fieldDomIds = {
         walkinPhone: 'phone',
         paymentType: 'payment-type-upfront',
-        deliveryAddress: 'order-address-region',
+        deliveryAddress: municipalityConfigured ? 'order-address-street' : 'order-address-region',
       };
       const fieldDomId = fieldDomIds[firstInvalid] || firstInvalid;
       const el = fieldDomId && document.getElementById(fieldDomId);
@@ -554,6 +657,9 @@ export function OrderIntakeDrawer({ open, onClose, onCreated }) {
     if (isDeliveryFlow) {
       orderData.deliveryAddress = deliveryAddressText;
       orderData.deliveryZoneId = selectedZone.id;
+      orderData.deliveryBarangayCode = form.deliveryAddressState.mode === 'picker'
+        ? form.deliveryAddressState.components?.barangayCode || null
+        : null;
       if (hasPickupLeg) {
         orderData.pickupDate = form.pickupDate;
         orderData.pickupSlot = form.pickupSlot;
@@ -833,45 +939,126 @@ export function OrderIntakeDrawer({ open, onClose, onCreated }) {
           {isDeliveryFlow && (
             <div className="mt-3 space-y-3 rounded-panel border border-line bg-cloth-2/40 p-4">
               <div className="grid gap-3 sm:grid-cols-2">
-                <AddressPicker
-                  label="Delivery address"
-                  idPrefix="order-address"
-                  value={form.deliveryAddressState}
-                  onChange={(next) => {
-                    setForm((prev) => ({ ...prev, deliveryAddressState: next }));
-                    if (errors.deliveryAddress) {
-                      setErrors((prev) => ({ ...prev, deliveryAddress: null }));
-                    }
-                  }}
-                  error={errors.deliveryAddress}
-                  className="sm:col-span-2"
-                  required
-                />
-                <Select
-                  label="Delivery zone"
-                  name="deliveryZoneId"
-                  value={form.deliveryZoneId ?? ''}
-                  onChange={(event) =>
-                    setField('deliveryZoneId', event.target.value ? Number(event.target.value) : null)
-                  }
-                  options={zones.map((z) => ({
-                    value: z.id,
-                    label: `${z.name} · ${formatPeso(z.fee)}${z.etaText ? ` · ${z.etaText}` : ''}`,
-                  }))}
-                  placeholder={zones.length ? 'Select zone' : 'No zones configured'}
-                  error={errors.deliveryZoneId}
-                  helperText={`Covered areas within ${deliveryConfig?.deliveryMunicipality || 'the municipality'} only.`}
-                  required
-                />
-                <div className="flex items-end">
-                  <p className="w-full rounded-field border border-dashed border-line bg-cloth px-3 py-2 text-[12.5px] leading-snug text-muted">
-                    {selectedZone
-                      ? `${formatPeso(selectedZone.fee)} per leg${
-                          legs.length > 1 ? ` · ${legs.length} legs = ${formatPeso(deliveryFee)}` : ''
-                        }`
-                      : 'Fee is the flat zone rate, charged per leg.'}
-                  </p>
-                </div>
+                {municipalityConfigured ? (
+                  <>
+                    <Select
+                      label="Covered barangay / delivery zone"
+                      name="deliveryZoneId"
+                      value={form.deliveryZoneId ?? ''}
+                      onChange={(event) =>
+                        selectDeliveryZone(event.target.value ? Number(event.target.value) : null)
+                      }
+                      options={zoneOptions}
+                      placeholder={zones.length ? 'Select covered barangay' : 'No zones configured'}
+                      error={errors.deliveryZoneId}
+                      helperText={`Covered areas within ${deliveryConfig?.deliveryMunicipality || 'the delivery municipality'} only. Picking a barangay applies its zone fee.`}
+                      className="sm:col-span-2"
+                      required
+                    />
+                    {coveredZoneSelected && (
+                      <>
+                        <Input
+                          label="Street / house / unit no."
+                          id="order-address-street"
+                          name="order-addressStreet"
+                          value={deliveryStreet}
+                          onChange={(event) => setDeliveryStreet(event.target.value)}
+                          placeholder="123 Mabini St, Unit 4B"
+                          className="sm:col-span-2"
+                          helperText="Barangay, city and province come from the covered barangay you picked."
+                        />
+                        {deliveryAddressText && (
+                          <p className="flex items-start gap-1.5 rounded-field border border-dashed border-line bg-cloth-2/40 px-3 py-2 text-[12.5px] leading-snug text-muted sm:col-span-2">
+                            <MapPin className="mt-0.5 h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+                            <span>
+                              <span className="font-medium text-ink-2">Delivery address: </span>
+                              {deliveryAddressText}
+                            </span>
+                          </p>
+                        )}
+                      </>
+                    )}
+                    {selectedZone && !coveredZoneSelected && (
+                      <AddressPicker
+                        label="Delivery address"
+                        idPrefix="order-address"
+                        value={form.deliveryAddressState}
+                        onChange={(next) => {
+                          setForm((prev) => ({ ...prev, deliveryAddressState: next }));
+                          if (errors.deliveryAddress) {
+                            setErrors((prev) => ({ ...prev, deliveryAddress: null }));
+                          }
+                        }}
+                        error={errors.deliveryAddress}
+                        className="sm:col-span-2"
+                        helperText="Legacy zone — enter the full address for this zone."
+                        required
+                      />
+                    )}
+                    {outsideCoverage && (
+                      <p className="flex items-start gap-1.5 rounded-field border border-danger/30 bg-danger-soft px-3 py-2 text-[12.5px] text-danger sm:col-span-2" role="alert">
+                        <CircleAlert className="mt-0.5 h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+                        <span>
+                          This address is in {addressBarangayName || 'a barangay'} outside{' '}
+                          {deliveryConfig?.deliveryMunicipality || 'the delivery municipality'} coverage. Pick a
+                          covered barangay or switch to drop-off.
+                        </span>
+                      </p>
+                    )}
+                    {selectedZone && (
+                      <div className="flex items-end sm:col-span-2">
+                        <p className="w-full rounded-field border border-dashed border-line bg-cloth px-3 py-2 text-[12.5px] leading-snug text-muted">
+                          {selectedZone.name}
+                          {coveredZoneSelected ? ' · auto-selected from barangay' : ' · legacy zone'} ·{' '}
+                          {formatPeso(selectedZone.fee)} per leg
+                          {legs.length > 1 ? ` · ${legs.length} legs = ${formatPeso(deliveryFee)}` : ''}
+                        </p>
+                      </div>
+                    )}
+                  </>
+                ) : (
+                  <>
+                    <AddressPicker
+                      label="Delivery address"
+                      idPrefix="order-address"
+                      value={form.deliveryAddressState}
+                      onChange={(next) => {
+                        setForm((prev) => ({ ...prev, deliveryAddressState: next }));
+                        if (errors.deliveryAddress) {
+                          setErrors((prev) => ({ ...prev, deliveryAddress: null }));
+                        }
+                      }}
+                      error={errors.deliveryAddress}
+                      className="sm:col-span-2"
+                      required
+                    />
+                    <Select
+                      label="Delivery zone"
+                      name="deliveryZoneId"
+                      value={form.deliveryZoneId ?? ''}
+                      onChange={(event) =>
+                        setField('deliveryZoneId', event.target.value ? Number(event.target.value) : null)
+                      }
+                      options={zones.map((z) => ({
+                        value: z.id,
+                        label: `${z.name} · ${formatPeso(z.fee)}${z.etaText ? ` · ${z.etaText}` : ''}`,
+                      }))}
+                      placeholder={zones.length ? 'Select zone' : 'No zones configured'}
+                      error={errors.deliveryZoneId}
+                      helperText={`Covered areas within ${deliveryConfig?.deliveryMunicipality || 'the municipality'} only.`}
+                      required
+                    />
+                    <div className="flex items-end">
+                      <p className="w-full rounded-field border border-dashed border-line bg-cloth px-3 py-2 text-[12.5px] leading-snug text-muted">
+                        {selectedZone
+                          ? `${formatPeso(selectedZone.fee)} per leg${
+                              legs.length > 1 ? ` · ${legs.length} legs = ${formatPeso(deliveryFee)}` : ''
+                            }`
+                          : 'Fee is the flat zone rate, charged per leg.'}
+                      </p>
+                    </div>
+                  </>
+                )}
 
                 {hasPickupLeg && (
                   <>

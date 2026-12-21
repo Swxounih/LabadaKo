@@ -91,6 +91,15 @@ function isValidSlot(slot, slots) {
   return slots.includes(slot);
 }
 
+/**
+ * A zone bound to a barangay only covers deliveries to that barangay.
+ * Legacy zones (barangayCode null) are not tied to one and accept any address.
+ */
+function matchesZoneBarangay(zoneBarangayCode, addressBarangayCode) {
+  if (!zoneBarangayCode) return true;
+  return Boolean(addressBarangayCode) && zoneBarangayCode === addressBarangayCode;
+}
+
 module.exports = {
   FULFILLMENT_TYPES,
   DELIVERY_KINDS,
@@ -107,4 +116,5 @@ module.exports = {
   computeLegFee,
   computeDeliveryFee,
   isValidSlot,
+  matchesZoneBarangay,
 };

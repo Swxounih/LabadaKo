@@ -22,6 +22,7 @@ const {
   computeLegFee,
   computeDeliveryFee,
   isValidSlot,
+  matchesZoneBarangay,
 } = require('../utils/delivery');
 
 const PAYMENT_METHODS = ['cash', 'ewallet', 'bank_transfer', 'card', 'other'];
@@ -68,14 +69,24 @@ function createDeliveryService() {
       Settings.getSettings(),
       DeliveryZone.listZones({ activeOnly: true }),
     ]);
+    // Shop address parts describe the same province/region as the delivery
+    // municipality; the intake form composes full delivery addresses for
+    // covered barangays without another PSGC round-trip.
+    const shopAddress = settings?.addressComponents || {};
     return {
       deliveryEnabled: settings?.deliveryEnabled ?? true,
       deliveryMunicipality: settings?.deliveryMunicipality || 'Your Municipality',
+      deliveryMunicipalityCode: settings?.deliveryMunicipalityCode || null,
+      deliveryRegionCode: shopAddress.regionCode || null,
+      deliveryRegionName: shopAddress.regionName || '',
+      deliveryProvinceCode: shopAddress.provinceCode || null,
+      deliveryProvinceName: shopAddress.provinceName || '',
       deliverySlots: settings?.deliverySlots || [],
       deliveryInstructions: settings?.deliveryInstructions || '',
       zones: zones.map((z) => ({
         id: z.id,
         name: z.name,
+        barangayCode: z.barangayCode || null,
         fee: z.fee,
         etaText: z.etaText,
       })),
@@ -113,6 +124,19 @@ function createDeliveryService() {
     const zone = await DeliveryZone.findById(zoneId);
     if (!zone || !zone.active) {
       throw badRequest('Selected delivery zone is not available');
+    }
+
+    // Barangay-based zones only cover deliveries to their own barangay, so the
+    // address's barangay code (sent with the composed address) must match.
+    let addressBarangayCode = null;
+    if (input.deliveryBarangayCode !== undefined && input.deliveryBarangayCode !== null && input.deliveryBarangayCode !== '') {
+      addressBarangayCode = String(input.deliveryBarangayCode).trim();
+      if (!/^\d{10}$/.test(addressBarangayCode)) {
+        throw badRequest('Invalid delivery barangay code');
+      }
+    }
+    if (!matchesZoneBarangay(zone.barangayCode, addressBarangayCode)) {
+      throw badRequest('Delivery address barangay does not match the selected delivery zone');
     }
 
     const slots = settings.deliverySlots || [];
