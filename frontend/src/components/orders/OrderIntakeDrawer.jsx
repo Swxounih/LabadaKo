@@ -3,8 +3,15 @@ import { CalendarDays, Check, CircleAlert, MapPin, Plus, Truck } from 'lucide-re
 import { catalogApi, customersApi, ordersApi } from '../../services/api';
 import { useMutation } from '../../hooks';
 import { useAuth } from '../../hooks/useAuth';
-import { Button, Drawer, Input, Select } from '../ui';
+import { AddressPicker, Button, Drawer, Input, Select } from '../ui';
 import { PaymentQrModal } from './PaymentQrModal';
+import {
+  EMPTY_ADDRESS_STATE,
+  addressStateFromRecord,
+  addressStateToPayload,
+  isAddressStateEmpty,
+  validateAddressState,
+} from '../../utils/address';
 import {
   FULFILLMENTS,
   FULFILLMENT_ORDER,
@@ -49,7 +56,7 @@ const EMPTY_FORM = {
   notes: '',
   // Fulfillment / delivery (one address/zone per order; one date+slot per leg)
   fulfillmentType: 'dropoff',
-  deliveryAddress: '',
+  deliveryAddressState: { ...EMPTY_ADDRESS_STATE },
   deliveryZoneId: null,
   pickupDate: '',
   pickupSlot: '',
@@ -218,9 +225,13 @@ export function OrderIntakeDrawer({ open, onClose, onCreated }) {
     !pickupFlow && form.paid && grandTotal !== null && upfrontTendered.trim() !== '' && Number.isFinite(upfrontTenderedNum)
       ? upfrontTenderedNum - grandTotal
       : null;
+  const deliveryAddressPayload = addressStateToPayload(form.deliveryAddressState);
+  const deliveryAddressText = deliveryAddressPayload.address.trim();
+  const deliveryAddressIssue = validateAddressState(form.deliveryAddressState, { required: true });
   const deliveryComplete =
     !isDeliveryFlow ||
-    (!!form.deliveryAddress.trim() &&
+    (!deliveryAddressIssue &&
+      !!deliveryAddressText &&
       !!selectedZone &&
       (!hasPickupLeg || (!!form.pickupDate && !!form.pickupSlot)) &&
       (!hasReturnLeg || (!!form.returnDate && !!form.returnSlot)));
@@ -354,11 +365,22 @@ export function OrderIntakeDrawer({ open, onClose, onCreated }) {
       walkinMiddleName: customer.middleName || '',
       walkinSurname: customer.surname || '',
       walkinPhone: customer.phone ? formatPhPhone(customer.phone) : prev.walkinPhone,
+      // Prefill the delivery address from the customer's saved address when the
+      // staff member hasn't typed one yet.
+      ...(isAddressStateEmpty(prev.deliveryAddressState) && (customer.addressComponents || customer.address)
+        ? { deliveryAddressState: addressStateFromRecord(customer) }
+        : {}),
     }));
     setDuplicateCustomer(null);
     setCustomerResults([]);
     setShowCustomerSearch(false);
-    setErrors((prev) => ({ ...prev, walkinGivenName: null, walkinSurname: null, walkinPhone: null }));
+    setErrors((prev) => ({
+      ...prev,
+      walkinGivenName: null,
+      walkinSurname: null,
+      walkinPhone: null,
+      deliveryAddress: null,
+    }));
   };
 
   const clearCustomer = () => {
@@ -433,8 +455,8 @@ export function OrderIntakeDrawer({ open, onClose, onCreated }) {
       if (!deliveryEnabled) {
         nextErrors.fulfillmentType = 'Pickup & delivery is turned off in Settings.';
       }
-      if (!form.deliveryAddress.trim()) {
-        nextErrors.deliveryAddress = 'Enter the delivery address.';
+      if (deliveryAddressIssue) {
+        nextErrors.deliveryAddress = deliveryAddressIssue;
       }
       if (!selectedZone) {
         nextErrors.deliveryZoneId = 'Select a delivery zone.';
@@ -479,7 +501,11 @@ export function OrderIntakeDrawer({ open, onClose, onCreated }) {
         'serviceId', 'weightKg', 'paymentType', 'upfrontTendered', 'upfrontReference',
       ];
       const firstInvalid = fieldOrder.find((field) => nextErrors[field]);
-      const fieldDomIds = { walkinPhone: 'phone', paymentType: 'payment-type-upfront' };
+      const fieldDomIds = {
+        walkinPhone: 'phone',
+        paymentType: 'payment-type-upfront',
+        deliveryAddress: 'order-address-region',
+      };
       const fieldDomId = fieldDomIds[firstInvalid] || firstInvalid;
       const el = fieldDomId && document.getElementById(fieldDomId);
       el?.scrollIntoView({ behavior: 'smooth', block: 'center' });
@@ -526,7 +552,7 @@ export function OrderIntakeDrawer({ open, onClose, onCreated }) {
     };
 
     if (isDeliveryFlow) {
-      orderData.deliveryAddress = form.deliveryAddress.trim();
+      orderData.deliveryAddress = deliveryAddressText;
       orderData.deliveryZoneId = selectedZone.id;
       if (hasPickupLeg) {
         orderData.pickupDate = form.pickupDate;
@@ -807,13 +833,17 @@ export function OrderIntakeDrawer({ open, onClose, onCreated }) {
           {isDeliveryFlow && (
             <div className="mt-3 space-y-3 rounded-panel border border-line bg-cloth-2/40 p-4">
               <div className="grid gap-3 sm:grid-cols-2">
-                <Input
+                <AddressPicker
                   label="Delivery address"
-                  name="deliveryAddress"
-                  value={form.deliveryAddress}
-                  onChange={(event) => setField('deliveryAddress', event.target.value)}
+                  idPrefix="order-address"
+                  value={form.deliveryAddressState}
+                  onChange={(next) => {
+                    setForm((prev) => ({ ...prev, deliveryAddressState: next }));
+                    if (errors.deliveryAddress) {
+                      setErrors((prev) => ({ ...prev, deliveryAddress: null }));
+                    }
+                  }}
                   error={errors.deliveryAddress}
-                  placeholder="House / unit, street, barangay"
                   className="sm:col-span-2"
                   required
                 />

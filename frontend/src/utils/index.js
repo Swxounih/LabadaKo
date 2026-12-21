@@ -4,3 +4,4 @@ export * from './status';
 export * from './delivery';
 export * from './dates';
 export * from './scrollLock';
+export * from './address';

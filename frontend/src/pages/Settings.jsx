@@ -1,8 +1,23 @@
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useMemo, useState } from 'react';
 import { Building2, Clock, MapPin, Plus, Save, Trash2, Truck } from 'lucide-react';
 import { settingsApi } from '../services/api';
 import { useApi } from '../hooks';
-import { Button, Input, PageHeader, Select, Switch, Toast } from '../components/ui';
+import { useGeoList } from '../hooks/useGeo';
+import {
+  AddressPicker,
+  Button,
+  Input,
+  PageHeader,
+  Select,
+  Switch,
+  Toast,
+} from '../components/ui';
+import {
+  EMPTY_ADDRESS_STATE,
+  addressStateFromRecord,
+  addressStateToPayload,
+  validateAddressState,
+} from '../utils/address';
 import { cn, formatPeso } from '../utils';
 
 const DAYS = [
@@ -15,9 +30,13 @@ const DAYS = [
   { key: 'sunday', label: 'Sunday' },
 ];
 
-const EMPTY_ZONE = { name: '', fee: '', etaText: '', sortOrder: 0 };
+const EMPTY_ZONE = { barangayCode: '', fee: '', etaText: '', sortOrder: 0 };
 
-function ZonesEditor() {
+function ZonesEditor({
+  deliveryMunicipalityCode,
+  deliveryMunicipalityName,
+  deliveryMunicipalitySaved,
+}) {
   const [zones, setZones] = useState([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState(null);
@@ -25,6 +44,28 @@ function ZonesEditor() {
   const [formError, setFormError] = useState(null);
   const [busy, setBusy] = useState(false);
   const [notice, setNotice] = useState(null);
+
+  const municipalityKey = deliveryMunicipalityCode || '';
+  const barangaysQuery = useGeoList('barangays', municipalityKey, Boolean(municipalityKey));
+  const barangays = useMemo(() => barangaysQuery.data || [], [barangaysQuery.data]);
+
+  const usedBarangayCodes = useMemo(
+    () => new Set(zones.map((zone) => zone.barangayCode).filter(Boolean)),
+    [zones]
+  );
+  const barangayOptions = useMemo(
+    () =>
+      barangays
+        .filter((barangay) => !usedBarangayCodes.has(barangay.code))
+        .map((barangay) => ({ value: barangay.code, label: barangay.name })),
+    [barangays, usedBarangayCodes]
+  );
+
+  useEffect(() => {
+    // Reset the draft when the delivery municipality changes; its barangays no longer apply.
+    // eslint-disable-next-line react-hooks/set-state-in-effect
+    setForm(EMPTY_ZONE);
+  }, [municipalityKey]);
 
   const loadZones = useCallback(async () => {
     setLoading(true);
@@ -52,8 +93,12 @@ function ZonesEditor() {
   const createZone = async (event) => {
     event.preventDefault();
     setFormError(null);
-    if (!form.name.trim()) {
-      setFormError('Zone name is required.');
+    if (!deliveryMunicipalitySaved) {
+      setFormError('Save changes to apply the delivery municipality before adding zones.');
+      return;
+    }
+    if (!form.barangayCode) {
+      setFormError('Select a barangay.');
       return;
     }
     const fee = Number(form.fee);
@@ -63,8 +108,10 @@ function ZonesEditor() {
     }
     setBusy(true);
     try {
+      const barangay = barangays.find((item) => item.code === form.barangayCode);
       await settingsApi.createZone({
-        name: form.name.trim(),
+        name: barangay?.name || '',
+        barangayCode: form.barangayCode,
         fee,
         etaText: form.etaText.trim() || null,
         sortOrder: Number(form.sortOrder) || 0,
@@ -122,7 +169,7 @@ function ZonesEditor() {
         <p className="text-[13px] text-muted">Loading zones…</p>
       ) : zones.length === 0 ? (
         <p className="rounded-panel border border-dashed border-line bg-cloth-2/40 px-4 py-4 text-[13px] text-muted">
-          No delivery zones yet. Add the barangays or areas you cover below.
+          No delivery zones yet. Add the barangays you cover below.
         </p>
       ) : (
         <ul className="space-y-2">
@@ -171,42 +218,94 @@ function ZonesEditor() {
       )}
 
       <form onSubmit={createZone} className="mt-4 rounded-panel border border-dashed border-line bg-cloth-2/30 p-4">
-        <p className="mb-3 text-[12.5px] font-semibold uppercase tracking-[0.1em] text-muted">Add a zone</p>
-        <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
-          <Input
-            label="Zone / area name"
-            name="zoneName"
-            value={form.name}
-            onChange={(event) => setForm((p) => ({ ...p, name: event.target.value }))}
-            placeholder="Barangay San Roque"
-            required
-          />
-          <Input
-            label="Fee per leg (₱)"
-            name="zoneFee"
-            type="number"
-            inputMode="decimal"
-            min="0"
-            step="0.01"
-            value={form.fee}
-            onChange={(event) => setForm((p) => ({ ...p, fee: event.target.value }))}
-            placeholder="50"
-            required
-          />
-          <Input
-            label="ETA text (optional)"
-            name="zoneEta"
-            value={form.etaText}
-            onChange={(event) => setForm((p) => ({ ...p, etaText: event.target.value }))}
-            placeholder="2-3 days"
-          />
-          <div className="flex items-end">
-            <Button type="submit" loading={busy} disabled={busy} className="w-full sm:w-auto">
-              <Plus className="h-4 w-4" aria-hidden="true" />
-              Add zone
-            </Button>
-          </div>
-        </div>
+        <p className="mb-3 text-[12.5px] font-semibold uppercase tracking-[0.1em] text-muted">Add a barangay</p>
+        {!deliveryMunicipalityCode ? (
+          <p className="rounded-field border border-dashed border-line bg-cloth px-3 py-2 text-[12.5px] leading-snug text-muted">
+            Choose your delivery municipality above and save changes first — zones are named after
+            the barangays in that municipality.
+          </p>
+        ) : (
+          <>
+            <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
+              <Select
+                label="Barangay"
+                name="zoneBarangay"
+                value={form.barangayCode}
+                onChange={(event) => setForm((p) => ({ ...p, barangayCode: event.target.value }))}
+                options={barangayOptions}
+                placeholder={
+                  barangaysQuery.loading
+                    ? 'Loading barangays…'
+                    : barangayOptions.length
+                      ? 'Select barangay'
+                      : 'All barangays already have zones'
+                }
+                disabled={
+                  barangaysQuery.loading
+                  || Boolean(barangaysQuery.error)
+                  || !barangayOptions.length
+                }
+                required
+              />
+              <Input
+                label="Fee per leg (₱)"
+                name="zoneFee"
+                type="number"
+                inputMode="decimal"
+                min="0"
+                step="0.01"
+                value={form.fee}
+                onChange={(event) => setForm((p) => ({ ...p, fee: event.target.value }))}
+                placeholder="50"
+                required
+              />
+              <Input
+                label="ETA text (optional)"
+                name="zoneEta"
+                value={form.etaText}
+                onChange={(event) => setForm((p) => ({ ...p, etaText: event.target.value }))}
+                placeholder="2-3 days"
+              />
+              <div className="flex items-end">
+                <Button
+                  type="submit"
+                  loading={busy}
+                  disabled={
+                    busy
+                    || !deliveryMunicipalitySaved
+                    || !form.barangayCode
+                    || barangaysQuery.loading
+                  }
+                  className="w-full sm:w-auto"
+                >
+                  <Plus className="h-4 w-4" aria-hidden="true" />
+                  Add zone
+                </Button>
+              </div>
+            </div>
+            {barangaysQuery.error && (
+              <p className="mt-2 flex flex-wrap items-center gap-2 text-[12.5px] text-danger" role="alert">
+                <span>{barangaysQuery.error.message || 'Could not load barangays.'}</span>
+                <button
+                  type="button"
+                  onClick={barangaysQuery.retry}
+                  className="font-medium underline underline-offset-2"
+                >
+                  Retry
+                </button>
+              </p>
+            )}
+            {!deliveryMunicipalitySaved && (
+              <p className="mt-2 text-[12px] text-ticket" role="status">
+                Click “Save changes” to apply {deliveryMunicipalityName || 'this delivery municipality'} before adding zones.
+              </p>
+            )}
+            <p className="mt-2 text-[11.5px] text-muted">
+              Zones are named after barangays in {deliveryMunicipalityName || 'your delivery municipality'}.
+              Each barangay can be added once; existing zones stay when the municipality changes.
+            </p>
+          </>
+        )}
         {formError && (
           <p className="mt-2 text-[12.5px] text-danger" role="alert">
             {formError}
@@ -223,7 +322,7 @@ function ZonesEditor() {
 export function Settings() {
   const [business, setBusiness] = useState({
     shopName: '',
-    address: '',
+    addressState: { ...EMPTY_ADDRESS_STATE },
     phone: '',
     email: '',
     hours: {
@@ -240,6 +339,7 @@ export function Settings() {
     receiptFooter: '',
     deliveryEnabled: true,
     deliveryMunicipality: '',
+    deliveryMunicipalityCode: null,
     deliverySlots: [],
     deliveryInstructions: '',
   });
@@ -247,6 +347,8 @@ export function Settings() {
   const [busy, setBusy] = useState(false);
   const [saved, setSaved] = useState(false);
   const [error, setError] = useState(null);
+  const [addressError, setAddressError] = useState(null);
+  const [savedDeliveryCode, setSavedDeliveryCode] = useState(null);
 
   const fetchSettings = useCallback(() => settingsApi.get(), []);
   const { data, loading } = useApi(fetchSettings, { immediate: true });
@@ -258,7 +360,7 @@ export function Settings() {
       // eslint-disable-next-line react-hooks/set-state-in-effect
       setBusiness({
         shopName: data.shopName || '',
-        address: data.address || '',
+        addressState: addressStateFromRecord(data),
         phone: data.phone || '',
         email: data.email || '',
         hours: data.hours || business.hours,
@@ -267,21 +369,103 @@ export function Settings() {
         receiptFooter: data.receiptFooter || '',
         deliveryEnabled: data.deliveryEnabled !== false,
         deliveryMunicipality: data.deliveryMunicipality || '',
+        deliveryMunicipalityCode: data.deliveryMunicipalityCode || null,
         deliverySlots: Array.isArray(data.deliverySlots) ? data.deliverySlots : [],
         deliveryInstructions: data.deliveryInstructions || '',
       });
+      setSavedDeliveryCode(data.deliveryMunicipalityCode || null);
       setInitialized(true);
     }
   }, [data, initialized, business.hours]);
 
+  // Delivery municipality options follow the shop address: only cities and
+  // municipalities inside the selected province (or region, e.g. NCR, when
+  // the region has no provinces) are offered.
+  const addressState = business.addressState;
+  const shopComponents = addressState.mode === 'picker' ? addressState.components : null;
+  const shopRegionCode = shopComponents?.regionCode || '';
+  const shopProvinceCode = shopComponents?.provinceCode || '';
+  const shopCityCode = shopComponents?.cityCode || '';
+
+  const shopProvincesQuery = useGeoList('provinces', shopRegionCode, Boolean(shopRegionCode));
+  const shopProvinces = shopProvincesQuery.data || [];
+  const shopRegionHasNoProvinces = Boolean(shopRegionCode)
+    && !shopProvincesQuery.loading
+    && !shopProvincesQuery.error
+    && shopProvinces.length === 0;
+
+  const deliveryListKind = shopProvinceCode
+    ? 'provinceCities'
+    : shopRegionHasNoProvinces
+      ? 'regionCities'
+      : null;
+  const deliveryListCode = shopProvinceCode
+    || (shopRegionHasNoProvinces ? shopRegionCode : '');
+  const deliveryCitiesQuery = useGeoList(
+    deliveryListKind || 'regionCities',
+    deliveryListCode,
+    Boolean(deliveryListKind)
+  );
+  const deliveryCities = deliveryCitiesQuery.data || [];
+  const deliveryOptions = deliveryCities.map((city) => ({ value: city.code, label: city.name }));
+
+  const matchedDeliveryCity = business.deliveryMunicipalityCode
+    ? deliveryCities.find((city) => city.code === business.deliveryMunicipalityCode)
+    : business.deliveryMunicipality && business.deliveryMunicipality !== 'Your Municipality'
+      ? deliveryCities.find((city) => city.name === business.deliveryMunicipality)
+      : null;
+  const effectiveDeliveryCode = matchedDeliveryCity?.code || business.deliveryMunicipalityCode || '';
+  const effectiveDeliveryName = matchedDeliveryCity?.name || business.deliveryMunicipality || '';
+  const deliveryOptionsWithCurrent = effectiveDeliveryCode
+    && !deliveryOptions.some((option) => option.value === effectiveDeliveryCode)
+    ? [{ value: effectiveDeliveryCode, label: effectiveDeliveryName || effectiveDeliveryCode }, ...deliveryOptions]
+    : deliveryOptions;
+  const deliveryMunicipalitySaved = Boolean(savedDeliveryCode)
+    && savedDeliveryCode === effectiveDeliveryCode;
+
+  // Default the delivery municipality to the shop's own city whenever nothing
+  // valid is selected for the current province (or the province changed).
+  useEffect(() => {
+    if (!shopCityCode || !deliveryListCode || deliveryCitiesQuery.loading || deliveryCitiesQuery.error) {
+      return;
+    }
+    const list = deliveryCitiesQuery.data || [];
+    if (!list.length) return;
+    const currentCode = business.deliveryMunicipalityCode
+      || list.find((city) => city.name === business.deliveryMunicipality)?.code
+      || '';
+    if (currentCode && list.some((city) => city.code === currentCode)) return;
+    const shopCity = list.find((city) => city.code === shopCityCode);
+    if (!shopCity) return;
+    // eslint-disable-next-line react-hooks/set-state-in-effect
+    setBusiness((prev) => (
+      prev.deliveryMunicipalityCode === shopCity.code
+        ? prev
+        : { ...prev, deliveryMunicipalityCode: shopCity.code, deliveryMunicipality: shopCity.name }
+    ));
+  }, [
+    shopCityCode,
+    deliveryListCode,
+    deliveryCitiesQuery.loading,
+    deliveryCitiesQuery.error,
+    deliveryCitiesQuery.data,
+    business.deliveryMunicipalityCode,
+    business.deliveryMunicipality,
+  ]);
+
   const saveAll = async () => {
-    setBusy(true);
     setError(null);
     setSaved(false);
+    const addressIssue = validateAddressState(business.addressState);
+    setAddressError(addressIssue);
+    if (addressIssue) return;
+
+    setBusy(true);
     try {
+      const addressPayload = addressStateToPayload(business.addressState);
       const payload = {
         shopName: business.shopName,
-        address: business.address,
+        ...addressPayload,
         phone: business.phone,
         email: business.email,
         hours: business.hours,
@@ -289,11 +473,21 @@ export function Settings() {
         currency: business.currency,
         receiptFooter: business.receiptFooter,
         deliveryEnabled: business.deliveryEnabled,
-        deliveryMunicipality: business.deliveryMunicipality.trim() || 'Your Municipality',
+        deliveryMunicipality: (effectiveDeliveryName || business.deliveryMunicipality || '').trim() || 'Your Municipality',
+        deliveryMunicipalityCode: effectiveDeliveryCode || null,
         deliverySlots: business.deliverySlots,
         deliveryInstructions: business.deliveryInstructions,
       };
-      await settingsApi.update(payload);
+      const savedSettings = await settingsApi.update(payload);
+      if (savedSettings) {
+        setBusiness((prev) => ({
+          ...prev,
+          addressState: addressStateFromRecord(savedSettings),
+          deliveryMunicipality: savedSettings.deliveryMunicipality || prev.deliveryMunicipality,
+          deliveryMunicipalityCode: savedSettings.deliveryMunicipalityCode || prev.deliveryMunicipalityCode,
+        }));
+        setSavedDeliveryCode(savedSettings.deliveryMunicipalityCode || null);
+      }
       setSaved(true);
       setTimeout(() => setSaved(false), 3000);
     } catch (err) {
@@ -387,7 +581,18 @@ export function Settings() {
           <Input label="Shop name" name="shopName" value={business.shopName} onChange={handleBusinessChange} required placeholder="LabadaKo Laundry" />
           <Input label="Phone" name="phone" type="tel" value={business.phone} onChange={handleBusinessChange} placeholder="+63 9XX XXX XXXX" />
           <Input label="Email" name="email" type="email" value={business.email} onChange={handleBusinessChange} placeholder="hello@labadako.com" />
-          <Input label="Address" name="address" value={business.address} onChange={handleBusinessChange} placeholder="123 Main St, Quezon City" className="sm:col-span-2 lg:col-span-3" />
+          <AddressPicker
+            label="Address"
+            idPrefix="shop-address"
+            value={business.addressState}
+            onChange={(next) => {
+              setBusiness((p) => ({ ...p, addressState: next }));
+              if (addressError) setAddressError(null);
+            }}
+            error={addressError}
+            className="sm:col-span-2 lg:col-span-3"
+            helperText="Region, province, city/municipality and barangay come from the Philippine Standard Geographic Code directory."
+          />
           <Input label="Receipt footer" name="receiptFooter" value={business.receiptFooter} onChange={handleBusinessChange} placeholder="Thank you for choosing us!" className="sm:col-span-2 lg:col-span-3" />
         </div>
       </section>
@@ -445,14 +650,47 @@ export function Settings() {
           />
 
           <div className="grid gap-4 sm:grid-cols-2">
-            <Input
-              label="Delivery municipality"
-              name="deliveryMunicipality"
-              value={business.deliveryMunicipality}
-              onChange={handleBusinessChange}
-              placeholder="e.g., Los Baños"
-              helperText="Customers outside this municipality are not covered."
-            />
+            <div>
+              <Select
+                label="Delivery municipality"
+                name="deliveryMunicipality"
+                value={effectiveDeliveryCode}
+                onChange={(event) => {
+                  const code = event.target.value;
+                  const city = deliveryCities.find((item) => item.code === code);
+                  setBusiness((p) => ({
+                    ...p,
+                    deliveryMunicipalityCode: code || null,
+                    deliveryMunicipality: city?.name || '',
+                  }));
+                }}
+                options={deliveryOptionsWithCurrent}
+                placeholder={
+                  deliveryCitiesQuery.loading
+                    ? 'Loading cities…'
+                    : deliveryListCode
+                      ? 'Select city / municipality'
+                      : 'Select shop province first'
+                }
+                disabled={!deliveryListCode || deliveryCitiesQuery.loading || Boolean(deliveryCitiesQuery.error)}
+                helperText={
+                  deliveryCitiesQuery.error
+                    ? 'Could not load cities for your shop province.'
+                    : deliveryListCode
+                      ? `Only cities & municipalities in your shop ${shopProvinceCode ? 'province' : 'region'} are listed. Customers outside this municipality are not covered.`
+                      : 'Pick your shop region and province/city first — delivery options follow the shop address.'
+                }
+              />
+              {deliveryCitiesQuery.error && (
+                <button
+                  type="button"
+                  onClick={deliveryCitiesQuery.retry}
+                  className="mt-1 text-[12px] font-medium text-brand underline underline-offset-2"
+                >
+                  Retry loading cities
+                </button>
+              )}
+            </div>
             <Input
               label="Delivery instructions (optional)"
               name="deliveryInstructions"
@@ -519,11 +757,15 @@ export function Settings() {
               <div className="min-w-0">
                 <h4 className="font-display text-[15px] font-semibold text-ink">Delivery zones</h4>
                 <p className="mt-0.5 text-[12.5px] text-muted">
-                  Covered areas and their flat per-leg fee. Changes here apply to new orders only.
+                  Covered barangays and their flat per-leg fee. Changes here apply to new orders only.
                 </p>
               </div>
             </div>
-            <ZonesEditor />
+            <ZonesEditor
+              deliveryMunicipalityCode={effectiveDeliveryCode}
+              deliveryMunicipalityName={effectiveDeliveryName}
+              deliveryMunicipalitySaved={deliveryMunicipalitySaved}
+            />
           </div>
         </div>
       </section>

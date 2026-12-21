@@ -113,6 +113,7 @@ const CREATE_DELIVERY_ZONES_SQL = `
 CREATE TABLE IF NOT EXISTS \`delivery_zones\` (
   \`id\` INT UNSIGNED NOT NULL AUTO_INCREMENT,
   \`name\` VARCHAR(100) NOT NULL,
+  \`barangay_code\` VARCHAR(10) DEFAULT NULL,
   \`fee\` DECIMAL(10,2) NOT NULL DEFAULT 0,
   \`eta_text\` VARCHAR(100) DEFAULT NULL,
   \`active\` TINYINT(1) NOT NULL DEFAULT 1,
@@ -120,6 +121,7 @@ CREATE TABLE IF NOT EXISTS \`delivery_zones\` (
   \`created_at\` DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
   \`updated_at\` DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
   PRIMARY KEY (\`id\`),
+  UNIQUE KEY \`uk_delivery_zones_barangay\` (\`barangay_code\`),
   KEY \`idx_active_sort\` (\`active\`, \`sort_order\`)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci`;
 
@@ -296,6 +298,55 @@ async function ensureDeliverySchema() {
 }
 
 /**
+ * Idempotently apply the address directory schema at boot:
+ * - business_settings.address_components (PSGC codes/names JSON)
+ * - business_settings.delivery_municipality_code (PSGC city/mun code)
+ * - customers.address_components (PSGC codes/names JSON)
+ * - delivery_zones.barangay_code (PSGC barangay code, unique)
+ */
+async function ensureAddressSchema() {
+  if (!(await columnExists('business_settings', 'address_components'))) {
+    await pool.execute(
+      'ALTER TABLE business_settings ADD COLUMN address_components TEXT DEFAULT NULL AFTER address'
+    );
+    console.log('✓ Added business_settings.address_components');
+  }
+  if (!(await columnExists('business_settings', 'delivery_municipality_code'))) {
+    await pool.execute(
+      'ALTER TABLE business_settings ADD COLUMN delivery_municipality_code VARCHAR(10) DEFAULT NULL AFTER delivery_municipality'
+    );
+    console.log('✓ Added business_settings.delivery_municipality_code');
+  }
+  if (!(await columnExists('customers', 'address_components'))) {
+    await pool.execute(
+      'ALTER TABLE customers ADD COLUMN address_components TEXT DEFAULT NULL AFTER address'
+    );
+    console.log('✓ Added customers.address_components');
+  }
+  if (!(await columnExists('delivery_zones', 'barangay_code'))) {
+    await pool.execute(
+      'ALTER TABLE delivery_zones ADD COLUMN barangay_code VARCHAR(10) DEFAULT NULL AFTER name'
+    );
+    console.log('✓ Added delivery_zones.barangay_code');
+  }
+  const [zoneIdx] = await pool.execute(
+    `SELECT COUNT(*) AS c FROM INFORMATION_SCHEMA.STATISTICS
+     WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = 'delivery_zones' AND INDEX_NAME = 'uk_delivery_zones_barangay'`
+  );
+  if (Number(zoneIdx[0]?.c || 0) === 0) {
+    try {
+      await pool.execute(
+        'ALTER TABLE delivery_zones ADD UNIQUE KEY uk_delivery_zones_barangay (barangay_code)'
+      );
+      console.log('✓ Added delivery_zones.uk_delivery_zones_barangay');
+    } catch (err) {
+      console.warn('Could not add delivery_zones barangay unique index:', err.message);
+    }
+  }
+  console.log('✓ Address schema ready');
+}
+
+/**
  * Execute a query with parameters (prevents SQL injection)
  * @param {string} sql - SQL query with ? placeholders
  * @param {Array} params - Query parameters
@@ -377,5 +428,6 @@ module.exports = {
   testConnection,
   ensureXenditPaymentSchema,
   ensureDeliverySchema,
+  ensureAddressSchema,
   close,
 };

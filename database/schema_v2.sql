@@ -74,6 +74,7 @@ CREATE TABLE IF NOT EXISTS `customers` (
   `phone` VARCHAR(20) DEFAULT NULL,
   `email` VARCHAR(100) DEFAULT NULL,
   `address` TEXT DEFAULT NULL,
+  `address_components` TEXT DEFAULT NULL,         -- JSON: PSGC codes + names
   `notes` TEXT DEFAULT NULL,
   `created_at` DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
   `updated_at` DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
@@ -269,6 +270,7 @@ CREATE TABLE IF NOT EXISTS `business_settings` (
   `id` TINYINT UNSIGNED NOT NULL PRIMARY KEY DEFAULT 1,  -- singleton table
   `shop_name` VARCHAR(100) NOT NULL DEFAULT 'LabadaKo',
   `address` TEXT DEFAULT NULL,
+  `address_components` TEXT DEFAULT NULL,         -- JSON: PSGC codes + names
   `phone` VARCHAR(20) DEFAULT NULL,
   `email` VARCHAR(100) DEFAULT NULL,
   `hours_monday` VARCHAR(50) DEFAULT '8:00 AM - 6:00 PM',
@@ -284,6 +286,7 @@ CREATE TABLE IF NOT EXISTS `business_settings` (
   -- Pickup & delivery configuration
   `delivery_enabled` TINYINT(1) NOT NULL DEFAULT 1,
   `delivery_municipality` VARCHAR(100) DEFAULT 'Your Municipality',
+  `delivery_municipality_code` VARCHAR(10) DEFAULT NULL, -- PSGC city/municipality code
   `delivery_slots` TEXT DEFAULT NULL,             -- JSON array of time-slot labels
   `delivery_instructions` TEXT DEFAULT NULL,
   `updated_at` DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
@@ -294,6 +297,7 @@ CREATE TABLE IF NOT EXISTS `business_settings` (
 CREATE TABLE IF NOT EXISTS `delivery_zones` (
   `id` INT UNSIGNED NOT NULL AUTO_INCREMENT,
   `name` VARCHAR(100) NOT NULL,                   -- barangay / zone / area name
+  `barangay_code` VARCHAR(10) DEFAULT NULL,       -- PSGC barangay code (null for legacy zones)
   `fee` DECIMAL(10,2) NOT NULL DEFAULT 0,         -- flat fee per delivery leg
   `eta_text` VARCHAR(100) DEFAULT NULL,           -- e.g. '2-3 days' shown to customers
   `active` TINYINT(1) NOT NULL DEFAULT 1,
@@ -301,6 +305,7 @@ CREATE TABLE IF NOT EXISTS `delivery_zones` (
   `created_at` DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
   `updated_at` DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
   PRIMARY KEY (`id`),
+  UNIQUE KEY `uk_delivery_zones_barangay` (`barangay_code`),
   KEY `idx_active_sort` (`active`, `sort_order`)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
 

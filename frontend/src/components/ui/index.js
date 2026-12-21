@@ -1,5 +1,6 @@
 // UI Components - Barrel Export
 export { default as Button } from './Button';
+export { default as AddressPicker } from './AddressPicker';
 export { default as Input } from './Input';
 export { default as Select } from './Select';
 export { Badge, StatusBadge } from './Badge';

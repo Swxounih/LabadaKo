@@ -8,7 +8,7 @@ const cors = require('cors');
 const cookieParser = require('cookie-parser');
 const session = require('express-session');
 const path = require('path');
-const { testConnection, ensureXenditPaymentSchema, ensureDeliverySchema } = require('./config/database');
+const { testConnection, ensureXenditPaymentSchema, ensureDeliverySchema, ensureAddressSchema } = require('./config/database');
 const { createApiRouter } = require('./routes');
 const { errorHandler, notFound } = require('./middleware/errorHandler');
 
@@ -125,6 +125,13 @@ async function start() {
       await ensureDeliverySchema();
     } catch (schemaError) {
       console.error('✗ Pickup & delivery schema check failed (delivery unavailable):', schemaError.message);
+    }
+
+    // Apply address directory columns if missing (idempotent, non-fatal).
+    try {
+      await ensureAddressSchema();
+    } catch (schemaError) {
+      console.error('✗ Address schema check failed (address directory features unavailable):', schemaError.message);
     }
 
     // Create and start app

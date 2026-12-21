@@ -9,6 +9,7 @@ function toZone(row) {
   return {
     id: row.id,
     name: row.name,
+    barangayCode: row.barangay_code || null,
     fee: parseFloat(row.fee),
     etaText: row.eta_text,
     active: Boolean(row.active),
@@ -31,18 +32,31 @@ async function findById(id) {
   return toZone(row);
 }
 
+async function findByBarangayCode(barangayCode) {
+  if (!barangayCode) return null;
+  const row = await queryOne('SELECT * FROM delivery_zones WHERE barangay_code = ?', [barangayCode]);
+  return toZone(row);
+}
+
 async function createZone(data) {
-  const { name, fee = 0, etaText = null, active = true, sortOrder = 0 } = data;
+  const {
+    name,
+    barangayCode = null,
+    fee = 0,
+    etaText = null,
+    active = true,
+    sortOrder = 0,
+  } = data;
   const id = await insert(
-    `INSERT INTO delivery_zones (name, fee, eta_text, active, sort_order)
-     VALUES (?, ?, ?, ?, ?)`,
-    [name, fee, etaText, active ? 1 : 0, sortOrder]
+    `INSERT INTO delivery_zones (name, barangay_code, fee, eta_text, active, sort_order)
+     VALUES (?, ?, ?, ?, ?, ?)`,
+    [name, barangayCode, fee, etaText, active ? 1 : 0, sortOrder]
   );
   return findById(id);
 }
 
 async function updateZone(id, updates) {
-  const allowed = ['name', 'fee', 'eta_text', 'active', 'sort_order'];
+  const allowed = ['name', 'barangay_code', 'fee', 'eta_text', 'active', 'sort_order'];
   const set = [];
   const params = [];
 
@@ -68,6 +82,7 @@ async function deleteZone(id) {
 module.exports = {
   listZones,
   findById,
+  findByBarangayCode,
   createZone,
   updateZone,
   deleteZone,

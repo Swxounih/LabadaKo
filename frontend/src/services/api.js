@@ -225,6 +225,17 @@ export const reportsApi = {
 };
 
 /**
+ * Geo API (Philippine address directory — PSGC via backend proxy)
+ */
+export const geoApi = {
+  regions: () => api.get('/geo/regions'),
+  provincesByRegion: (regionCode) => api.get(`/geo/regions/${encodeURIComponent(regionCode)}/provinces`),
+  citiesByRegion: (regionCode) => api.get(`/geo/regions/${encodeURIComponent(regionCode)}/cities-municipalities`),
+  citiesByProvince: (provinceCode) => api.get(`/geo/provinces/${encodeURIComponent(provinceCode)}/cities-municipalities`),
+  barangaysByCity: (cityCode) => api.get(`/geo/cities-municipalities/${encodeURIComponent(cityCode)}/barangays`),
+};
+
+/**
  * Customers API
  */
 export const customersApi = {

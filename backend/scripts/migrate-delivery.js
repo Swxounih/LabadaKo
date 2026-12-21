@@ -28,6 +28,7 @@ const CREATE_DELIVERY_ZONES_SQL = `
 CREATE TABLE IF NOT EXISTS \`delivery_zones\` (
   \`id\` INT UNSIGNED NOT NULL AUTO_INCREMENT,
   \`name\` VARCHAR(100) NOT NULL,
+  \`barangay_code\` VARCHAR(10) DEFAULT NULL,
   \`fee\` DECIMAL(10,2) NOT NULL DEFAULT 0,
   \`eta_text\` VARCHAR(100) DEFAULT NULL,
   \`active\` TINYINT(1) NOT NULL DEFAULT 1,
@@ -35,6 +36,7 @@ CREATE TABLE IF NOT EXISTS \`delivery_zones\` (
   \`created_at\` DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
   \`updated_at\` DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
   PRIMARY KEY (\`id\`),
+  UNIQUE KEY \`uk_delivery_zones_barangay\` (\`barangay_code\`),
   KEY \`idx_active_sort\` (\`active\`, \`sort_order\`)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci`;
 
@@ -107,7 +109,7 @@ async function migrate() {
   const conn = await mysql.createConnection(DB_CONFIG);
   console.log('Connected to database. Checking pickup & delivery schema...');
   try {
-    for (const table of ['users', 'orders', 'business_settings']) {
+    for (const table of ['users', 'orders', 'business_settings', 'customers']) {
       const [rows] = await conn.execute(`SHOW TABLES LIKE '${table}'`);
       if (rows.length === 0) {
         throw new Error(`${table} table not found. Run schema_v2.sql first (npm run db:init).`);
@@ -193,6 +195,25 @@ async function migrate() {
       'delivery_instructions',
       'ALTER TABLE business_settings ADD COLUMN delivery_instructions TEXT DEFAULT NULL AFTER delivery_slots'
     );
+    // PSGC address directory columns
+    await addColumnIfMissing(
+      conn,
+      'business_settings',
+      'address_components',
+      'ALTER TABLE business_settings ADD COLUMN address_components TEXT DEFAULT NULL AFTER address'
+    );
+    await addColumnIfMissing(
+      conn,
+      'business_settings',
+      'delivery_municipality_code',
+      'ALTER TABLE business_settings ADD COLUMN delivery_municipality_code VARCHAR(10) DEFAULT NULL AFTER delivery_municipality'
+    );
+    await addColumnIfMissing(
+      conn,
+      'customers',
+      'address_components',
+      'ALTER TABLE customers ADD COLUMN address_components TEXT DEFAULT NULL AFTER address'
+    );
 
     const [settingsRows] = await conn.execute(
       `SELECT delivery_slots, delivery_municipality, delivery_instructions FROM business_settings WHERE id = 1`
@@ -206,6 +227,22 @@ async function migrate() {
 
     await conn.execute(CREATE_DELIVERY_ZONES_SQL);
     console.log('delivery_zones table ready');
+    await addColumnIfMissing(
+      conn,
+      'delivery_zones',
+      'barangay_code',
+      'ALTER TABLE delivery_zones ADD COLUMN barangay_code VARCHAR(10) DEFAULT NULL AFTER name'
+    );
+    const [zoneBarangayIdx] = await conn.execute(
+      `SELECT COUNT(*) AS c FROM INFORMATION_SCHEMA.STATISTICS
+       WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = 'delivery_zones' AND INDEX_NAME = 'uk_delivery_zones_barangay'`
+    );
+    if (Number(zoneBarangayIdx[0].c) === 0) {
+      await conn.execute(
+        'ALTER TABLE delivery_zones ADD UNIQUE KEY uk_delivery_zones_barangay (barangay_code)'
+      );
+      console.log('Added delivery_zones.uk_delivery_zones_barangay');
+    }
     await conn.execute(CREATE_DELIVERIES_SQL);
     console.log('deliveries table ready');
     await conn.execute(CREATE_DELIVERY_EVENTS_SQL);

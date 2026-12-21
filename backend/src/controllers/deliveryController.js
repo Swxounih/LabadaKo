@@ -4,7 +4,10 @@
  */
 const { createDeliveryService } = require('../services/deliveryService');
 const DeliveryZone = require('../models/DeliveryZone');
-const { badRequest, notFound } = require('../middleware/errorHandler');
+const Settings = require('../models/Settings');
+const psgc = require('../services/psgcService');
+const { resolveZoneBarangay } = require('../services/addressService');
+const { badRequest, notFound, conflict } = require('../middleware/errorHandler');
 const { round2 } = require('../utils/pricing');
 
 const deliveryService = createDeliveryService();
@@ -12,11 +15,31 @@ const deliveryService = createDeliveryService();
 function validateZonePayload(body, { partial = false } = {}) {
   const updates = {};
 
-  if (body.name !== undefined || !partial) {
+  const hasBarangayCode = body.barangayCode !== undefined
+    && body.barangayCode !== null
+    && body.barangayCode !== '';
+
+  if (body.barangayCode !== undefined) {
+    if (!hasBarangayCode) {
+      updates.barangayCode = null;
+    } else {
+      const code = String(body.barangayCode).trim();
+      if (!psgc.isPsgcCode(code)) throw badRequest('Invalid barangay code');
+      updates.barangayCode = code;
+    }
+  }
+
+  // A zone can be created from a barangay code alone; the official name is
+  // resolved from PSGC in the controller. Plain free-text names stay accepted
+  // for backward compatibility and legacy zones.
+  if (body.name !== undefined || (!partial && !hasBarangayCode)) {
     const name = String(body.name || '').trim();
-    if (!name) throw badRequest('Zone name is required');
-    if (name.length > 100) throw badRequest('Zone name is too long');
-    updates.name = name;
+    if (name) {
+      if (name.length > 100) throw badRequest('Zone name is too long');
+      updates.name = name;
+    } else if (!hasBarangayCode) {
+      throw badRequest('Zone name is required');
+    }
   }
 
   if (body.fee !== undefined || !partial) {
@@ -146,6 +169,8 @@ module.exports = {
 
   // ----- Delivery zone admin (OWNER via settings route) -----
 
+  validateZonePayload,
+
   async listZones(req, res, next) {
     try {
       const zones = await DeliveryZone.listZones();
@@ -158,6 +183,17 @@ module.exports = {
   async createZone(req, res, next) {
     try {
       const updates = validateZonePayload(req.body || {});
+      if (updates.barangayCode) {
+        const settings = await Settings.getSettings();
+        const officialName = await resolveZoneBarangay(
+          updates.barangayCode,
+          settings?.deliveryMunicipalityCode || null
+        );
+        if (officialName) updates.name = officialName;
+        if (!updates.name) throw badRequest('Zone name is required');
+        const existing = await DeliveryZone.findByBarangayCode(updates.barangayCode);
+        if (existing) throw conflict('This barangay already has a delivery zone.');
+      }
       const zone = await DeliveryZone.createZone(updates);
       res.status(201).json(zone);
     } catch (err) {
@@ -170,6 +206,18 @@ module.exports = {
       const existing = await DeliveryZone.findById(req.params.idNum);
       if (!existing) return next(notFound('Zone not found'));
       const updates = validateZonePayload(req.body || {}, { partial: true });
+      if (updates.barangayCode) {
+        const settings = await Settings.getSettings();
+        const officialName = await resolveZoneBarangay(
+          updates.barangayCode,
+          settings?.deliveryMunicipalityCode || null
+        );
+        if (officialName) updates.name = officialName;
+        const duplicate = await DeliveryZone.findByBarangayCode(updates.barangayCode);
+        if (duplicate && duplicate.id !== existing.id) {
+          throw conflict('This barangay already has a delivery zone.');
+        }
+      }
       const zone = await DeliveryZone.updateZone(req.params.idNum, updates);
       res.json(zone);
     } catch (err) {
